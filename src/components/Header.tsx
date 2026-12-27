@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import type { SystemStatus } from '../lib/api';
 
+import type { ExtensionWalletState } from '../lib/stellarWallet';
+
 export type AppTab = 'pay' | 'agent' | 'receipts' | 'connect';
 
 interface HeaderProps {
@@ -24,15 +26,21 @@ interface HeaderProps {
   loading: boolean;
   toppingUp: boolean;
   fundingPasskey?: boolean;
+  addingTrustline?: boolean;
   activeTab: AppTab;
   receiptCount: number;
   passkeyAccount: { contractId: string; balance: string } | null;
+  extensionWallet: ExtensionWalletState | null;
+  extensionBusy?: boolean;
   passkeyBusy: boolean;
   hasExistingPasskey: boolean;
   onTabChange: (tab: AppTab) => void;
   onGoHome: () => void;
   onCreatePasskey: () => void;
   onDisconnectPasskey: () => void;
+  onConnectExtension: () => void;
+  onDisconnectExtension: () => void;
+  onAddTrustline: () => void;
   onFundPasskey?: () => void;
   onTopUp: () => void;
   onRefresh: () => void;
@@ -43,15 +51,21 @@ export function Header({
   loading,
   toppingUp,
   fundingPasskey = false,
+  addingTrustline = false,
   activeTab,
   receiptCount,
   passkeyAccount,
+  extensionWallet,
+  extensionBusy = false,
   passkeyBusy,
   hasExistingPasskey,
   onTabChange,
   onGoHome,
   onCreatePasskey,
   onDisconnectPasskey,
+  onConnectExtension,
+  onDisconnectExtension,
+  onAddTrustline,
   onFundPasskey,
   onTopUp,
   onRefresh,
@@ -87,15 +101,15 @@ export function Header({
   const vtpassLive = status?.vtpass.mode === 'vtpass-sandbox';
   const rawBalance = passkeyAccount
     ? Number(passkeyAccount.balance)
-    : status
-      ? Number(status.wallet.demoBuyer.cngnBalance)
+    : extensionWallet
+      ? Number(extensionWallet.cngnBalance)
       : null;
   const cngnBalance =
     rawBalance !== null
       ? rawBalance.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      : '—';
-  const gAddress = status?.wallet.demoBuyer.publicKey ?? '';
-  const gBalance = status ? Number(status.wallet.demoBuyer.cngnBalance) : 0;
+      : 'Connect';
+  const gAddress = extensionWallet?.publicKey ?? '';
+  const gBalance = extensionWallet ? Number(extensionWallet.cngnBalance) : 0;
 
   const navItems: Array<{ id: AppTab; label: string; icon: typeof Zap; badge?: number }> = [
     { id: 'pay', label: 'Pay Bills', icon: Zap },
@@ -246,7 +260,7 @@ export function Header({
             >
               <Wallet className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
               <span className="font-mono-tech text-xs font-semibold text-[var(--ink)] sm:text-sm">
-                {loading && !status ? '…' : `₦${cngnBalance}`}
+                {loading && !status ? '…' : rawBalance !== null ? `₦${cngnBalance}` : 'Wallet'}
               </span>
               <ChevronDown
                 className={`h-3.5 w-3.5 text-[var(--ink-subtle)] transition-transform ${walletOpen ? 'rotate-180' : ''}`}
@@ -288,7 +302,7 @@ export function Header({
                       <button
                         type="button"
                         onClick={onFundPasskey}
-                        disabled={fundingPasskey}
+                        disabled={fundingPasskey || !extensionWallet || gBalance <= 0}
                         className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--emerald-hover)] disabled:opacity-50"
                       >
                         {fundingPasskey ? (
@@ -296,67 +310,110 @@ export function Header({
                         ) : (
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        {fundingPasskey ? 'Transferring cNGN…' : 'Bridge ₦1,000 from G-Wallet → Passkey'}
+                        {fundingPasskey
+                          ? 'Signing in Freighter…'
+                          : extensionWallet && gBalance > 0
+                            ? `Bridge ₦${Math.min(1000, gBalance).toLocaleString('en-NG')} from Freighter → Passkey`
+                            : 'Connect funded Freighter to bridge'}
                       </button>
                     )}
                   </div>
                 )}
 
-                {/* Classic G-Address (Faucet Compatible) */}
+                {/* Standard Stellar Extension Wallet (Freighter / Varial — Non-Custodial) */}
                 <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-[var(--ink)]">
-                      Classic Wallet (G… · Faucet Ready)
+                      Freighter / Varial Wallet (G…)
                     </span>
-                    <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
-                      ₦{gBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex items-center gap-1.5">
-                    <code className="font-mono-tech flex-1 truncate rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--ink)]">
-                      {gAddress}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void copyAddr('g-addr', gAddress)}
-                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--emerald)] hover:text-[var(--emerald)]"
-                    >
-                      {copiedKey === 'g-addr' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      {copiedKey === 'g-addr' ? 'Copied' : 'Copy'}
-                    </button>
+                    {extensionWallet && (
+                      <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
+                        ₦{gBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      </span>
+                    )}
                   </div>
 
-                  {!status.wallet.demoAsset ? (
-                    <div className="mt-2.5 space-y-1.5">
-                      <a
-                        href="https://cngn.co/faucet"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--emerald-border)] bg-[var(--emerald-soft)] px-3 text-xs font-semibold text-[var(--emerald)] hover:bg-[var(--emerald)] hover:text-white"
+                  {extensionWallet ? (
+                    <>
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        <code className="font-mono-tech flex-1 truncate rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--ink)]">
+                          {gAddress}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void copyAddr('g-addr', gAddress)}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--emerald)] hover:text-[var(--emerald)]"
+                        >
+                          {copiedKey === 'g-addr' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          {copiedKey === 'g-addr' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+
+                      {!extensionWallet.hasCngnTrustline && (
+                        <button
+                          type="button"
+                          onClick={onAddTrustline}
+                          disabled={addingTrustline}
+                          className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white hover:bg-[var(--emerald-hover)] disabled:opacity-50"
+                        >
+                          {addingTrustline ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {addingTrustline ? 'Adding Trustline…' : 'Add Official cNGN Trustline'}
+                        </button>
+                      )}
+
+                      <div className="mt-2 flex items-center gap-2">
+                        <a
+                          href="https://cngn.co/faucet"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--emerald-border)] bg-[var(--emerald-soft)] px-2.5 text-xs font-semibold text-[var(--emerald)] hover:bg-[var(--emerald)] hover:text-white"
+                        >
+                          cngn.co/faucet
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={onDisconnectExtension}
+                          className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                        >
+                          Disconnect
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      <button
+                        type="button"
+                        onClick={onConnectExtension}
+                        disabled={extensionBusy}
+                        className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white hover:bg-[var(--emerald-hover)] disabled:opacity-50"
                       >
-                        Claim 5,000 Official cNGN at cngn.co/faucet
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      </a>
+                        <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                        {extensionBusy ? 'Connecting…' : 'Connect Freighter / Varial'}
+                      </button>
                       <p className="text-[11px] leading-snug text-[var(--ink-subtle)]">
-                        <code className="font-mono-tech">cngn.co/faucet</code> only drips to{' '}
-                        <code className="font-mono-tech">G…</code> accounts with a trustline (already
-                        set up). Claim to your <code className="font-mono-tech">G…</code> address
-                        above, then click <strong>Bridge → Passkey</strong>.
+                        100% non-custodial — zero keys in <code className="font-mono-tech">localStorage</code> or server. Connect Freighter to pay directly or bridge <code className="font-mono-tech">cNGN</code> from <code className="font-mono-tech">cngn.co/faucet</code> into your Passkey Smart Account.
                       </p>
                     </div>
-                  ) : (
+                  )}
+
+                  {status.wallet.demoAsset && (
                     <button
                       type="button"
                       onClick={onTopUp}
                       disabled={toppingUp}
-                      className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white hover:bg-[var(--emerald-hover)] disabled:opacity-50"
+                      className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--emerald)] disabled:opacity-50"
                     >
                       {toppingUp ? (
                         <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       ) : (
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      Mint ₦25,000 Test cNGN
+                      Mint ₦25,000 Demo cNGN
                     </button>
                   )}
                 </div>

@@ -49,14 +49,19 @@ async function main() {
 
   console.log(`[agent] Discovered ${manifest.name} (${manifest.network}, ${manifest.scheme}, ${manifest.asset.code})`);
 
-  // Load agent keypair (env AGENT_SECRET_KEY or local testnet demo buyer from /api/status)
+  // Load headless agent keypair strictly from AGENT_SECRET_KEY env var (non-custodial; server never exposes buyer keys)
   const statusRes = await fetch(`${args.api}/api/status`);
   if (!statusRes.ok) throw new Error(`Failed to fetch /api/status (${statusRes.status})`);
   const status = (await statusRes.json()) as {
-    wallet: { rpcUrl: string; passphrase: string; demoBuyer: { testnetDemoSecret: string } };
+    wallet: { rpcUrl: string; passphrase: string };
   };
 
-  const agentSecret = process.env.AGENT_SECRET_KEY || status.wallet.demoBuyer.testnetDemoSecret;
+  const agentSecret = process.env.AGENT_SECRET_KEY;
+  if (!agentSecret) {
+    throw new Error(
+      'Set AGENT_SECRET_KEY=S... in your environment to run the headless CLI agent (Meter402 never exposes private keys over HTTP).',
+    );
+  }
   const agentKeypair = Keypair.fromSecret(agentSecret);
 
   const payload = {
@@ -83,6 +88,8 @@ async function main() {
     accepts: Array<{
       assetContractId: string;
       payTo: string;
+      escrowContractId?: string;
+      escrowTtlLedgers?: number;
       amount: string;
       amountStroops: string;
       receiptRef: string;
@@ -95,19 +102,30 @@ async function main() {
   // 3. Simulate with facilitator (payTo) as outer sourceAccount & sign standalone Soroban auth entry
   const server = new rpc.Server(status.wallet.rpcUrl);
   const facilitatorAccount = await server.getAccount(req.payTo);
-  const sac = new Contract(req.assetContractId);
+  const useEscrow = Boolean(req.escrowContractId);
+  const targetContract = new Contract(useEscrow ? req.escrowContractId! : req.assetContractId);
 
   const simTx = new TransactionBuilder(facilitatorAccount, {
     fee: '100',
     networkPassphrase: status.wallet.passphrase,
   })
     .addOperation(
-      sac.call(
-        'transfer',
-        new Address(agentKeypair.publicKey()).toScVal(),
-        new Address(req.payTo).toScVal(),
-        nativeToScVal(BigInt(req.amountStroops), { type: 'i128' }),
-      ),
+      useEscrow
+        ? targetContract.call(
+            'lock',
+            nativeToScVal(req.receiptRef, { type: 'string' }),
+            new Address(agentKeypair.publicKey()).toScVal(),
+            new Address(req.payTo).toScVal(),
+            new Address(req.assetContractId).toScVal(),
+            nativeToScVal(BigInt(req.amountStroops), { type: 'i128' }),
+            nativeToScVal(req.escrowTtlLedgers ?? 60, { type: 'u32' }),
+          )
+        : targetContract.call(
+            'transfer',
+            new Address(agentKeypair.publicKey()).toScVal(),
+            new Address(req.payTo).toScVal(),
+            nativeToScVal(BigInt(req.amountStroops), { type: 'i128' }),
+          ),
     )
     .setTimeout(60)
     .build();
@@ -125,11 +143,11 @@ async function main() {
   );
   console.log(`[agent] Signed sorobanCredentialsAddress auth entry as ${agentKeypair.publicKey().slice(0, 8)}...`);
 
-  // 4. Retry request with X-PAYMENT header
+  // 4. Retry request with standard PAYMENT-SIGNATURE header
   const xPayment = Buffer.from(
     JSON.stringify({
       x402Version: 1,
-      scheme: 'soroban-auth-entry',
+      scheme: 'exact',
       authEntryXdr: signedEntry.toXDR('base64'),
       receiptRef: req.receiptRef,
     }),
@@ -139,7 +157,7 @@ async function main() {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-PAYMENT': xPayment,
+      'PAYMENT-SIGNATURE': xPayment,
     },
     body: JSON.stringify({ ...payload, receiptRef: req.receiptRef }),
   });

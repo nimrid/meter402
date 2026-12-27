@@ -94,7 +94,7 @@ app.get('/.well-known/x402.json', async (_req, res) => {
         remoteUrl: '/mcp',
         command: 'npx',
         args: ['tsx', 'server/mcp.ts'],
-        tools: ['list_utilities', 'get_agent_policy', 'verify_meter', 'vend_electricity', 'vend_airtime', 'get_recent_receipts'],
+        tools: ['list_utilities', 'get_service_plans', 'get_agent_policy', 'verify_meter', 'vend_electricity', 'vend_airtime', 'vend_bill', 'get_recent_receipts'],
       },
       endpoints: [
         {
@@ -343,7 +343,31 @@ app.post('/api/agent/chat', async (req, res) => {
   }
 });
 
+// Sliding-window IP rate limiter for gas-sponsored /api/relayer (prevents XLM Sybil drain)
+const relayerRateMap = new Map<string, number[]>();
+const RELAYER_WINDOW_MS = 10 * 60 * 1000;
+const RELAYER_MAX_PER_WINDOW = 12;
+
+function isRelayerRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const prev = (relayerRateMap.get(ip) ?? []).filter((ts) => now - ts < RELAYER_WINDOW_MS);
+  if (prev.length >= RELAYER_MAX_PER_WINDOW) {
+    relayerRateMap.set(ip, prev);
+    return true;
+  }
+  prev.push(now);
+  relayerRateMap.set(ip, prev);
+  return false;
+}
+
 app.post('/api/wallet/topup', async (_req, res) => {
+  if (!config.stellar.demoMode) {
+    res.status(403).json({
+      ok: false,
+      error: 'Minting is disabled in official cNGN mode. Claim official test cNGN at https://cngn.co/faucet.',
+    });
+    return;
+  }
   try {
     const txHash = await topUpDemoBuyer(25000);
     const wallet = await getPublicWalletSnapshot();
@@ -358,6 +382,16 @@ app.post('/api/wallet/topup', async (_req, res) => {
 
 // Self-hosted relayer proxy for smart-account-kit Passkey Smart Accounts (gasless deploy & ops)
 app.post('/api/relayer', async (req, res) => {
+  const clientIp = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'unknown')
+    .split(',')[0]
+    .trim();
+  if (isRelayerRateLimited(clientIp)) {
+    res.status(429).json({
+      success: false,
+      error: 'Relayer rate limit exceeded. Please wait a few minutes before deploying or updating another Passkey wallet.',
+    });
+    return;
+  }
   const { func, auth } = (req.body ?? {}) as { func?: string; auth?: string[] };
   if (!func || typeof func !== 'string') {
     res.status(400).json({ success: false, error: 'Missing base64 HostFunction "func"' });
@@ -381,6 +415,14 @@ app.get('/api/passkey/balance/:contractId', async (req, res) => {
 });
 
 app.post('/api/passkey/fund', async (req, res) => {
+  if (!config.stellar.demoMode) {
+    res.status(403).json({
+      ok: false,
+      error:
+        'Server-side Passkey funding is disabled in official cNGN mode. Bridge client-side from your own G-wallet or fund directly via any Stellar wallet.',
+    });
+    return;
+  }
   const { contractId, amount } = (req.body ?? {}) as { contractId?: string; amount?: number };
   if (!contractId) {
     res.status(400).json({ error: 'Missing contractId' });
@@ -806,10 +848,12 @@ app.get('/mcp', (_req, res) => {
     method: 'POST',
     tools: [
       'list_utilities',
+      'get_service_plans',
       'get_agent_policy',
       'verify_meter',
       'vend_electricity',
       'vend_airtime',
+      'vend_bill',
       'get_recent_receipts',
     ],
     usage: 'Add this URL as a Custom Connector in Claude (Settings → Connectors) or ChatGPT (Settings → Apps & Connectors).',

@@ -7,7 +7,6 @@ import {
   fetchServiceVariationsApi,
   fetchServices,
   fetchStatus,
-  fundPasskeyWalletApi,
   registerAgentDelegationApi,
   requestX402Challenge,
   submitX402Payment,
@@ -25,7 +24,16 @@ import {
   type VendKind,
   type X402PaymentRequirements,
 } from './lib/api';
-import { signAtomicPathPaymentTx, signSorobanX402AuthEntry } from './lib/stellarClient';
+import {
+  addCngnTrustlineWithExtension,
+  bridgeExtensionWalletToPasskey,
+  connectExtensionWallet,
+  fetchExtensionWalletState,
+  restoreExtensionWalletSession,
+  signAtomicPathPaymentWithExtension,
+  signX402AuthEntryWithExtension,
+  type ExtensionWalletState,
+} from './lib/stellarWallet';
 import {
   connectOrCreatePasskeyWallet,
   delegateAgentOnPasskeyWallet,
@@ -79,7 +87,10 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [toppingUp, setToppingUp] = useState(false);
   const [fundingPasskey, setFundingPasskey] = useState(false);
+  const [addingTrustline, setAddingTrustline] = useState(false);
+  const [extensionBusy, setExtensionBusy] = useState(false);
   const [passkeyAccount, setPasskeyAccount] = useState<{ contractId: string; balance: string } | null>(null);
+  const [extensionWallet, setExtensionWallet] = useState<ExtensionWalletState | null>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [hasExistingPasskey, setHasExistingPasskey] = useState(false);
   const [delegating, setDelegating] = useState(false);
@@ -174,6 +185,16 @@ export default function App() {
         const bal = await fetchPasskeyBalance(restored.contractId).catch(() => '0.00');
         setPasskeyAccount({ contractId: restored.contractId, balance: bal });
       }
+      // Silently restore Freighter / Varial wallet session if already authorized
+      void restoreExtensionWalletSession({
+        cngnCode: sys.wallet.assetCode,
+        cngnIssuer: sys.wallet.issuerPublic,
+        eurcIssuer: sys.wallet.eurcIssuerPublic,
+      })
+        .then((ext) => {
+          if (ext) setExtensionWallet(ext);
+        })
+        .catch(() => undefined);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to connect to Meter402 API');
     } finally {
@@ -270,23 +291,8 @@ export default function App() {
     try {
       const result = await connectOrCreatePasskeyWallet(status.wallet);
       setHasExistingPasskey(true);
-      let balance = await fetchPasskeyBalance(result.contractId).catch(() => '0.00');
-      // Always connect the smart account immediately (never drop connection if auto-fund is empty)
+      const balance = await fetchPasskeyBalance(result.contractId).catch(() => '0.00');
       setPasskeyAccount({ contractId: result.contractId, balance });
-
-      if (Number(balance) < 100) {
-        try {
-          const funded = await fundPasskeyWalletApi(result.contractId, 1000);
-          balance = funded.balance;
-          setPasskeyAccount({ contractId: result.contractId, balance });
-        } catch (fundErr) {
-          setFormError(
-            fundErr instanceof Error
-              ? `Passkey connected (${result.contractId.slice(0, 6)}…), but auto-funding skipped: ${fundErr.message}`
-              : 'Passkey connected, but auto-funding failed.',
-          );
-        }
-      }
       void fetchStatus().then(setStatus).catch(() => undefined);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Passkey sign-in failed');
@@ -301,14 +307,83 @@ export default function App() {
     setPasskeyAccount(null);
   };
 
+  const handleConnectExtension = async () => {
+    if (!status) return;
+    setExtensionBusy(true);
+    setFormError(null);
+    try {
+      const ext = await connectExtensionWallet({
+        cngnCode: status.wallet.assetCode,
+        cngnIssuer: status.wallet.issuerPublic,
+        eurcIssuer: status.wallet.eurcIssuerPublic,
+      });
+      setExtensionWallet(ext);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to connect Freighter / Varial wallet');
+    } finally {
+      setExtensionBusy(false);
+    }
+  };
+
+  const handleDisconnectExtension = () => {
+    setExtensionWallet(null);
+  };
+
+  const handleAddTrustline = async () => {
+    if (!status || !extensionWallet) return;
+    setAddingTrustline(true);
+    setFormError(null);
+    try {
+      await addCngnTrustlineWithExtension({
+        publicKey: extensionWallet.publicKey,
+        cngnCode: status.wallet.assetCode,
+        cngnIssuer: status.wallet.issuerPublic,
+        passphrase: status.wallet.passphrase,
+      });
+      const updated = await fetchExtensionWalletState({
+        publicKey: extensionWallet.publicKey,
+        cngnCode: status.wallet.assetCode,
+        cngnIssuer: status.wallet.issuerPublic,
+        eurcIssuer: status.wallet.eurcIssuerPublic,
+      });
+      setExtensionWallet(updated);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to add cNGN trustline');
+    } finally {
+      setAddingTrustline(false);
+    }
+  };
+
   const handleFundPasskey = async () => {
-    if (!passkeyAccount) return;
+    if (!passkeyAccount || !status || !extensionWallet) return;
+    const available = Number(extensionWallet.cngnBalance);
+    const bridgeAmt = Math.min(1000, available);
+    if (bridgeAmt <= 0) {
+      setFormError('Claim official cNGN to your Freighter wallet at cngn.co/faucet first, then click Bridge → Passkey.');
+      return;
+    }
     setFundingPasskey(true);
     setFormError(null);
     try {
-      const funded = await fundPasskeyWalletApi(passkeyAccount.contractId, 1000);
-      setPasskeyAccount((prev) => (prev ? { ...prev, balance: funded.balance } : prev));
-      void fetchStatus().then(setStatus).catch(() => undefined);
+      await bridgeExtensionWalletToPasskey({
+        fromPublicKey: extensionWallet.publicKey,
+        passkeyContractId: passkeyAccount.contractId,
+        sacContractId: status.wallet.sacContractId,
+        amountCngn: bridgeAmt,
+        rpcUrl: status.wallet.rpcUrl,
+        passphrase: status.wallet.passphrase,
+      });
+      const [newPasskeyBal, updatedExt] = await Promise.all([
+        fetchPasskeyBalance(passkeyAccount.contractId),
+        fetchExtensionWalletState({
+          publicKey: extensionWallet.publicKey,
+          cngnCode: status.wallet.assetCode,
+          cngnIssuer: status.wallet.issuerPublic,
+          eurcIssuer: status.wallet.eurcIssuerPublic,
+        }),
+      ]);
+      setPasskeyAccount((prev) => (prev ? { ...prev, balance: newPasskeyBal } : prev));
+      setExtensionWallet(updatedExt);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to bridge cNGN to Passkey Smart Account');
     } finally {
@@ -425,10 +500,17 @@ export default function App() {
           : 'Simulating & signing cNGN SAC transfer(from, to, amount)…',
       });
 
+      if (isAtomicSwap && !extensionWallet) {
+        throw new Error('Connect Freighter / Varial wallet (top-right Wallet button) to sign atomic EURC → cNGN swaps.');
+      }
+      if (!isAtomicSwap && !passkeyAccount && !extensionWallet) {
+        throw new Error('Sign in with Passkey or connect Freighter / Varial wallet first (top-right header).');
+      }
+
       const proof = isAtomicSwap
-        ? await signAtomicPathPaymentTx({
+        ? await signAtomicPathPaymentWithExtension({
             requirements: ch.requirements,
-            buyerSecret: status.wallet.demoBuyer.testnetDemoSecret,
+            publicKey: extensionWallet!.publicKey,
             passphrase: status.wallet.passphrase,
           }).then((r) => ({
             scheme: 'sdex-path-payment' as const,
@@ -445,9 +527,9 @@ export default function App() {
               authEntryXdr: r.authEntryXdr,
               signerPublicKey: r.signerPublicKey,
             }))
-          : await signSorobanX402AuthEntry({
+          : await signX402AuthEntryWithExtension({
               requirements: ch.requirements,
-              buyerSecret: status.wallet.demoBuyer.testnetDemoSecret,
+              publicKey: extensionWallet!.publicKey,
               rpcUrl: status.wallet.rpcUrl,
               passphrase: status.wallet.passphrase,
             }).then((r) => ({
@@ -520,6 +602,16 @@ export default function App() {
 
       // Refresh balances & agent budget gauge silently
       void fetchStatus().then(setStatus).catch(() => undefined);
+      if (extensionWallet) {
+        void fetchExtensionWalletState({
+          publicKey: extensionWallet.publicKey,
+          cngnCode: status.wallet.assetCode,
+          cngnIssuer: status.wallet.issuerPublic,
+          eurcIssuer: status.wallet.eurcIssuerPublic,
+        })
+          .then(setExtensionWallet)
+          .catch(() => undefined);
+      }
       if (passkeyAccount) {
         void fetchPasskeyBalance(passkeyAccount.contractId)
           .then((bal) => setPasskeyAccount((prev) => (prev ? { ...prev, balance: bal } : prev)))
@@ -576,15 +668,21 @@ export default function App() {
         loading={loading}
         toppingUp={toppingUp}
         fundingPasskey={fundingPasskey}
+        addingTrustline={addingTrustline}
         activeTab={activeTab}
         receiptCount={receipts.length}
         passkeyAccount={passkeyAccount}
+        extensionWallet={extensionWallet}
+        extensionBusy={extensionBusy}
         passkeyBusy={passkeyBusy}
         hasExistingPasskey={hasExistingPasskey}
         onTabChange={openAppTab}
         onGoHome={goHome}
         onCreatePasskey={handleCreatePasskey}
         onDisconnectPasskey={handleDisconnectPasskey}
+        onConnectExtension={() => void handleConnectExtension()}
+        onDisconnectExtension={handleDisconnectExtension}
+        onAddTrustline={() => void handleAddTrustline()}
         onFundPasskey={() => void handleFundPasskey()}
         onTopUp={handleTopUp}
         onRefresh={loadAll}
@@ -640,7 +738,7 @@ export default function App() {
                 paymentAsset={paymentAsset}
                 onPaymentAssetChange={setPaymentAsset}
                 fx={status?.fx}
-                eurcBalance={status?.wallet.demoBuyer.eurcBalance}
+                eurcBalance={extensionWallet?.eurcBalance}
                 verification={verification}
                 verifying={verifying}
                 onVerifyMeter={handleVerifyMeter}

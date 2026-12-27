@@ -9,11 +9,13 @@ interface ConnectHubProps {
 type ClientTab = 'claude' | 'chatgpt' | 'cursor';
 
 const EXPOSED_TOOLS = [
-  { name: 'list_utilities', desc: 'List Nigerian DISCOs & mobile airtime networks' },
+  { name: 'list_utilities', desc: 'List all 23 Nigerian billers (Power, Airtime, Data, TV, Education, Insurance)' },
+  { name: 'get_service_plans', desc: 'Fetch live VTpass data plans, TV bouquets, exam PINs & insurance tiers' },
   { name: 'get_agent_policy', desc: 'Inspect active spend caps & remaining 24h budget' },
-  { name: 'verify_meter', desc: 'Verify prepaid meter owner via live VTpass Sandbox' },
+  { name: 'verify_meter', desc: 'Verify prepaid meter, TV smartcard/IUC, or JAMB Profile ID' },
   { name: 'vend_electricity', desc: 'Buy prepaid power via MeterEscrow + cNGN x402' },
   { name: 'vend_airtime', desc: 'Buy MTN/Airtel/Glo/9mobile airtime via x402' },
+  { name: 'vend_bill', desc: 'Pay Data, DStv/GOtv/StarTimes, WAEC/JAMB, or Motor Insurance' },
   { name: 'get_recent_receipts', desc: 'Read settled & auto-refunded Stellar receipts' },
 ];
 
@@ -210,7 +212,7 @@ export function ConnectHub({ status }: ConnectHubProps) {
       {/* Right: Exposed Tools & Deployed Contracts */}
       <div className="space-y-6 md:col-span-5">
         <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_1px_3px_rgba(20,24,22,0.04)]">
-          <h3 className="text-sm font-semibold text-[var(--ink)]">6 Policy-Gated MCP Tools</h3>
+          <h3 className="text-sm font-semibold text-[var(--ink)]">8 Policy-Gated MCP Tools</h3>
           <p className="mt-1 text-xs text-[var(--ink-subtle)]">
             Every external AI call passes through your Policy Firewall and on-chain spending cap before signing.
           </p>

@@ -1226,8 +1226,6 @@ export async function getPublicWalletSnapshot() {
     },
     demoBuyer: {
       publicKey: state.buyerPublic,
-      // Exposed strictly for local testnet demo signing in-browser (no real funds)
-      testnetDemoSecret: state.buyerSecret,
       cngnBalance: buyerCngn,
       eurcBalance: buyerEurc,
       xlmBalance: buyerXlm,

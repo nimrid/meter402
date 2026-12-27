@@ -34,6 +34,7 @@ export interface WalletSnapshot {
   officialTestnetIssuer: string;
   officialMainnetIssuer: string;
   officialEurcTestnetIssuer?: string;
+  eurcIssuerPublic?: string;
   eurcSacContractId?: string;
   eurcContractExplorerUrl?: string;
   passkeyConfig?: {
@@ -46,7 +47,6 @@ export interface WalletSnapshot {
   };
   demoBuyer: {
     publicKey: string;
-    testnetDemoSecret: string;
     cngnBalance: string;
     eurcBalance?: string;
     xlmBalance: string;
@@ -366,20 +366,6 @@ export async function fetchPasskeyBalance(contractId: string): Promise<string> {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Failed to read passkey balance');
   return data.balance;
-}
-
-export async function fundPasskeyWalletApi(
-  contractId: string,
-  amount = 1500,
-): Promise<{ txHash: string; explorerUrl: string; balance: string }> {
-  const res = await fetch('/api/passkey/fund', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contractId, amount }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fund Passkey Smart Account');
-  return data;
 }
 
 export async function topUpWallet(): Promise<{ txHash: string; wallet: WalletSnapshot }> {

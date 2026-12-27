@@ -380,7 +380,7 @@ export function LandingPage({ status, onOpenApp }: LandingPageProps) {
             >
               <p className="text-[11px] font-semibold text-[var(--ink-subtle)]">Remote MCP Endpoint</p>
               <p className="font-mono-tech mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--emerald)] group-hover:underline">
-                POST /mcp · 6 tools
+                POST /mcp · 8 tools
                 <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </p>
             </button>

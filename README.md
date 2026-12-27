@@ -105,12 +105,12 @@ Runs 3 unit tests proving `lock → settle(receipt_hash)`, `lock → refund_by_m
 
 ### 4. Run the MCP Server & Headless Agent CLI
 ```bash
-# MCP stdio server (6 tools: list_utilities, get_agent_policy, verify_meter, vend_electricity, vend_airtime, get_recent_receipts)
+# MCP stdio server (8 tools: list_utilities, get_service_plans, get_agent_policy, verify_meter, vend_electricity, vend_airtime, vend_bill, get_recent_receipts)
 npm run mcp
 
-# Headless agent CLI purchase (policy-gated x402 flow)
-npm run agent:buy -- --kind electricity --service ikeja-electric --target 1111111111111 --amount 1000
-npm run agent:buy -- --kind airtime --service mtn --target 08011111111 --amount 100
+# Headless agent CLI purchase (requires AGENT_SECRET_KEY=S...; policy-gated x402 flow)
+AGENT_SECRET_KEY=S... npm run agent:buy -- --kind electricity --service ikeja-electric --target 1111111111111 --amount 1000
+AGENT_SECRET_KEY=S... npm run agent:buy -- --kind airtime --service mtn --target 08011111111 --amount 100
 ```
 
 ---

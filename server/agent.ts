@@ -143,6 +143,8 @@ export async function executeAgentX402Purchase(params: {
   target: string;
   amountCngn: number;
   phone?: string;
+  variationCode?: string;
+  variationName?: string;
   apiBaseUrl?: string;
 }): Promise<{
   allowed: boolean;
@@ -184,7 +186,9 @@ export async function executeAgentX402Purchase(params: {
     serviceId: params.serviceId,
     target: params.target,
     amount: params.amountCngn,
-    ...(params.kind === 'electricity' ? { phone: params.phone ?? '08011111111' } : {}),
+    ...(params.phone ? { phone: params.phone } : params.kind !== 'airtime' && params.kind !== 'data' ? { phone: '08011111111' } : {}),
+    ...(params.variationCode ? { variationCode: params.variationCode } : {}),
+    ...(params.variationName ? { variationName: params.variationName } : {}),
   };
 
   // 2. Request HTTP 402 Payment Required challenge
@@ -266,11 +270,17 @@ export async function executeAgentX402Purchase(params: {
       },
     );
   } else {
-    const agentKeypair = Keypair.fromSecret(process.env.AGENT_SECRET_KEY || state.buyerSecret);
+    const explicitAgentSecret = process.env.AGENT_SECRET_KEY || (config.stellar.demoMode ? state.buyerSecret : '');
+    if (!explicitAgentSecret) {
+      throw new Error(
+        'No delegated Passkey Smart Account active. Open Meter402 → AI Agent → click "Delegate Agent on Passkey" to grant an on-chain Protocol 27 spending cap.',
+      );
+    }
+    const agentKeypair = Keypair.fromSecret(explicitAgentSecret);
     const bal = Number(await getCngnBalance(agentKeypair.publicKey()));
     if (bal < params.amountCngn) {
       throw new Error(
-        `Agent wallet (${agentKeypair.publicKey().slice(0, 6)}…) has ₦${bal.toFixed(2)} cNGN, needs ₦${params.amountCngn}. Delegate your Passkey Smart Account or claim official test cNGN at https://cngn.co/faucet.`,
+        `Agent wallet (${agentKeypair.publicKey().slice(0, 6)}…) has ₦${bal.toFixed(2)} cNGN, needs ₦${params.amountCngn}. Delegate your Passkey Smart Account or fund your agent wallet.`,
       );
     }
 
@@ -545,11 +555,18 @@ export async function runConsumerAgentChat(message: string): Promise<AgentChatRe
   if (/(budget|balance|status|kwh|how much)/i.test(lower) && !/(buy|pay|vend|send|top\s?up|recharge)/i.test(lower)) {
     const policy = getPublicPolicySnapshot();
     const meter = getSmartMeterState();
-    const state = await getTestnetState();
-    const bal = await getCngnBalance(state.buyerPublic);
+    let balanceLine = 'No Passkey wallet delegated yet';
+    if (policy.delegation?.smartAccountId) {
+      const smartBal = await getSacCngnBalance(policy.delegation.smartAccountId);
+      balanceLine = `Delegated Passkey (${policy.delegation.smartAccountId.slice(0, 6)}…): ₦${smartBal} cNGN`;
+    } else if (config.stellar.demoMode) {
+      const state = await getTestnetState();
+      const bal = await getCngnBalance(state.buyerPublic);
+      balanceLine = `Demo wallet: ₦${bal} cNGN`;
+    }
     toolCalls.push({ tool: 'get_agent_policy', status: 'ok', summary: `₦${policy.remainingDailyCngn} daily remaining` });
     return {
-      reply: `Wallet balance: ₦${bal} cNGN · 24h spend: ₦${policy.spentLast24hCngn.toLocaleString()} / ₦${policy.dailyCapCngn.toLocaleString()} (max ₦${policy.maxPerCallCngn.toLocaleString()}/call) · Meter ${meter.meterNumber}: ${meter.remainingKwh} kWh.`,
+      reply: `${balanceLine} · 24h spend: ₦${policy.spentLast24hCngn.toLocaleString()} / ₦${policy.dailyCapCngn.toLocaleString()} (max ₦${policy.maxPerCallCngn.toLocaleString()}/call) · Meter ${meter.meterNumber}: ${meter.remainingKwh} kWh.`,
       toolCalls,
       policy,
       meter,

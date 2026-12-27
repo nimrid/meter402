@@ -7,12 +7,12 @@ import { config } from './config.js';
 import { getPublicPolicySnapshot } from './policy.js';
 import { loadReceipts } from './store.js';
 import { SERVICE_CATALOG } from './types.js';
-import { verifyMeter } from './vtpass.js';
+import { fetchServiceVariations, verifyMeter } from './vtpass.js';
 
 /**
  * Industry-standard MCP (Model Context Protocol) server factory for Meter402.
  * Shared by both local stdio (`npm run mcp`) and Remote Streamable HTTP (`POST /mcp`)
- * so Claude, ChatGPT, Cursor, and Claude Code all invoke the exact same 6 tools.
+ * so Claude, ChatGPT, Cursor, and Claude Code all invoke the exact same 8 tools.
  */
 export function createMeter402McpServer(): McpServer {
   const server = new McpServer({
@@ -42,6 +42,27 @@ export function createMeter402McpServer(): McpServer {
         },
       ],
     }),
+  );
+
+  server.tool(
+    'get_service_plans',
+    'Fetch live VTpass Sandbox plans, bouquets, exam PINs, or insurance tiers with exact Naira pricing (for data, tv, education, insurance).',
+    {
+      serviceId: z.string().describe('Biller service ID, e.g. mtn-data, dstv, gotv, waec, jamb, ui-insure'),
+    },
+    async ({ serviceId }) => {
+      const svc = SERVICE_CATALOG.find((s) => s.id === serviceId);
+      if (!svc) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `Unsupported serviceId: ${serviceId}` }],
+        };
+      }
+      const variations = await fetchServiceVariations(serviceId);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ serviceId, count: variations.length, variations }, null, 2) }],
+      };
+    },
   );
 
   server.tool(
@@ -120,6 +141,36 @@ export function createMeter402McpServer(): McpServer {
         serviceId,
         target: phoneNumber,
         amountCngn,
+      });
+      return {
+        isError: !res.allowed || res.receipt?.status !== 'settled',
+        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      };
+    },
+  );
+
+  server.tool(
+    'vend_bill',
+    'Pay Nigerian Data bundles, Cable TV (DStv/GOtv/StarTimes/Showmax), Education PINs (WAEC/JAMB), or Third-Party Motor Insurance via HTTP 402 + cNGN on Stellar Testnet. Gated by your Policy Firewall and Protocol 27 on-chain spending cap.',
+    {
+      kind: z.enum(['data', 'tv', 'education', 'insurance']).describe('Bill category'),
+      serviceId: z.string().describe('Biller ID, e.g. mtn-data, dstv, gotv, waec, jamb, ui-insure'),
+      target: z.string().min(5).describe('Recipient phone, smartcard/IUC, JAMB Profile ID, or vehicle plate number'),
+      variationCode: z.string().describe('Plan/bouquet variation_code from get_service_plans'),
+      variationName: z.string().optional().describe('Human-readable plan name'),
+      amountCngn: z.number().positive().describe('Exact plan amount in cNGN (1:1 NGN)'),
+      phone: z.string().optional().default('08011111111'),
+    },
+    async ({ kind, serviceId, target, variationCode, variationName, amountCngn, phone }) => {
+      const res = await executeAgentX402Purchase({
+        actor: 'agent-mcp',
+        kind,
+        serviceId,
+        target,
+        variationCode,
+        variationName,
+        amountCngn,
+        phone,
       });
       return {
         isError: !res.allowed || res.receipt?.status !== 'settled',

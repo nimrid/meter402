@@ -9,11 +9,13 @@ interface ConnectAiModalProps {
 type ClientTab = 'claude' | 'chatgpt' | 'cursor';
 
 const EXPOSED_TOOLS = [
-  { name: 'list_utilities', desc: 'List Nigerian DISCOs & airtime networks' },
+  { name: 'list_utilities', desc: 'List all 23 Nigerian billers across 6 categories' },
+  { name: 'get_service_plans', desc: 'Fetch live VTpass data plans, TV bouquets & exam PINs' },
   { name: 'get_agent_policy', desc: 'Inspect active spend caps & remaining 24h budget' },
-  { name: 'verify_meter', desc: 'Verify prepaid meter owner via live VTpass Sandbox' },
+  { name: 'verify_meter', desc: 'Verify meter, TV smartcard/IUC, or JAMB Profile ID' },
   { name: 'vend_electricity', desc: 'Buy prepaid power via MeterEscrow + cNGN x402' },
   { name: 'vend_airtime', desc: 'Buy MTN/Airtel/Glo/9mobile airtime via x402' },
+  { name: 'vend_bill', desc: 'Pay Data, Cable TV, Education PINs, or Motor Insurance' },
   { name: 'get_recent_receipts', desc: 'Read settled & auto-refunded Stellar receipts' },
 ];
 
@@ -250,7 +252,7 @@ export function ConnectAiModal({ open, onClose }: ConnectAiModalProps) {
           {/* Exposed Tools */}
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-subtle)]">
-              6 Tools Exposed (All Gated by Your Policy Firewall &amp; On-Chain Cap)
+              8 Tools Exposed (All Gated by Your Policy Firewall &amp; On-Chain Cap)
             </p>
             <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {EXPOSED_TOOLS.map((t) => (
