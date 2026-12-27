@@ -78,6 +78,7 @@ export default function App() {
   const [meter, setMeter] = useState<SmartMeterState | null>(null);
   const [loading, setLoading] = useState(true);
   const [toppingUp, setToppingUp] = useState(false);
+  const [fundingPasskey, setFundingPasskey] = useState(false);
   const [passkeyAccount, setPasskeyAccount] = useState<{ contractId: string; balance: string } | null>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [hasExistingPasskey, setHasExistingPasskey] = useState(false);
@@ -298,6 +299,21 @@ export default function App() {
     if (!status) return;
     await disconnectPasskeyWallet(status.wallet).catch(() => undefined);
     setPasskeyAccount(null);
+  };
+
+  const handleFundPasskey = async () => {
+    if (!passkeyAccount) return;
+    setFundingPasskey(true);
+    setFormError(null);
+    try {
+      const funded = await fundPasskeyWalletApi(passkeyAccount.contractId, 1000);
+      setPasskeyAccount((prev) => (prev ? { ...prev, balance: funded.balance } : prev));
+      void fetchStatus().then(setStatus).catch(() => undefined);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to bridge cNGN to Passkey Smart Account');
+    } finally {
+      setFundingPasskey(false);
+    }
   };
 
   const handleDelegateAgent = async (limitCngn: number) => {
@@ -559,6 +575,7 @@ export default function App() {
         status={status}
         loading={loading}
         toppingUp={toppingUp}
+        fundingPasskey={fundingPasskey}
         activeTab={activeTab}
         receiptCount={receipts.length}
         passkeyAccount={passkeyAccount}
@@ -568,6 +585,7 @@ export default function App() {
         onGoHome={goHome}
         onCreatePasskey={handleCreatePasskey}
         onDisconnectPasskey={handleDisconnectPasskey}
+        onFundPasskey={() => void handleFundPasskey()}
         onTopUp={handleTopUp}
         onRefresh={loadAll}
       />

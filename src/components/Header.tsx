@@ -1,5 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Bot,
+  Check,
+  ChevronDown,
+  Copy,
   ExternalLink,
   Fingerprint,
   LogOut,
@@ -7,6 +12,7 @@ import {
   Plus,
   ReceiptText,
   RefreshCw,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import type { SystemStatus } from '../lib/api';
@@ -17,6 +23,7 @@ interface HeaderProps {
   status: SystemStatus | null;
   loading: boolean;
   toppingUp: boolean;
+  fundingPasskey?: boolean;
   activeTab: AppTab;
   receiptCount: number;
   passkeyAccount: { contractId: string; balance: string } | null;
@@ -26,6 +33,7 @@ interface HeaderProps {
   onGoHome: () => void;
   onCreatePasskey: () => void;
   onDisconnectPasskey: () => void;
+  onFundPasskey?: () => void;
   onTopUp: () => void;
   onRefresh: () => void;
 }
@@ -34,6 +42,7 @@ export function Header({
   status,
   loading,
   toppingUp,
+  fundingPasskey = false,
   activeTab,
   receiptCount,
   passkeyAccount,
@@ -43,9 +52,38 @@ export function Header({
   onGoHome,
   onCreatePasskey,
   onDisconnectPasskey,
+  onFundPasskey,
   onTopUp,
   onRefresh,
 }: HeaderProps) {
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!walletOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setWalletOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setWalletOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [walletOpen]);
+
+  const copyAddr = async (key: string, addr: string) => {
+    await navigator.clipboard.writeText(addr);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1600);
+  };
+
   const vtpassLive = status?.vtpass.mode === 'vtpass-sandbox';
   const rawBalance = passkeyAccount
     ? Number(passkeyAccount.balance)
@@ -56,6 +94,8 @@ export function Header({
     rawBalance !== null
       ? rawBalance.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       : '—';
+  const gAddress = status?.wallet.demoBuyer.publicKey ?? '';
+  const gBalance = status ? Number(status.wallet.demoBuyer.cngnBalance) : 0;
 
   const navItems: Array<{ id: AppTab; label: string; icon: typeof Zap; badge?: number }> = [
     { id: 'pay', label: 'Pay Bills', icon: Zap },
@@ -71,7 +111,7 @@ export function Header({
         <button
           type="button"
           onClick={onGoHome}
-          className="flex items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
+          className="flex shrink-0 items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
           title="Back to Meter402 overview"
         >
           <div
@@ -145,11 +185,25 @@ export function Header({
           )}
 
           {passkeyAccount ? (
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--emerald-border)] bg-[var(--emerald-soft)] py-1 pl-2.5 pr-1 text-xs font-medium text-[var(--emerald)]">
-              <Fingerprint className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="font-mono-tech hidden sm:inline">
-                {passkeyAccount.contractId.slice(0, 5)}…{passkeyAccount.contractId.slice(-4)}
-              </span>
+            <div className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--emerald-border)] bg-[var(--emerald-soft)] py-1 pl-2.5 pr-1 text-xs font-medium text-[var(--emerald)]">
+              <button
+                type="button"
+                onClick={() => void copyAddr('passkey-pill', passkeyAccount.contractId)}
+                className="inline-flex items-center gap-1.5 rounded-full pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)]"
+                title="Click to copy Passkey Smart Account address"
+              >
+                <Fingerprint className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="font-mono-tech hidden sm:inline">
+                  {copiedKey === 'passkey-pill'
+                    ? 'Copied!'
+                    : `${passkeyAccount.contractId.slice(0, 5)}…${passkeyAccount.contractId.slice(-4)}`}
+                </span>
+                {copiedKey === 'passkey-pill' ? (
+                  <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Copy className="hidden h-3 w-3 shrink-0 opacity-70 sm:inline" aria-hidden="true" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={onDisconnectPasskey}
@@ -165,7 +219,7 @@ export function Header({
               type="button"
               onClick={onCreatePasskey}
               disabled={passkeyBusy || !status}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--emerald)] hover:text-[var(--emerald)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2 disabled:opacity-50"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--emerald)] hover:text-[var(--emerald)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2 disabled:opacity-50"
               title="Deploy or sign in to your seedless OpenZeppelin v0.8.0 Passkey Smart Account"
             >
               <Fingerprint className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
@@ -181,41 +235,132 @@ export function Header({
             </button>
           )}
 
-          <div className="flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(20,24,22,0.04)]">
-            <div className="flex items-center gap-1.5 pl-2.5 pr-2">
-              <span className="hidden text-[11px] font-medium uppercase tracking-wider text-[var(--ink-subtle)] sm:inline">
-                cNGN
-              </span>
+          {/* Wallet Balance + Copy Addresses Popover */}
+          <div className="relative" ref={dropdownRef}>
+            <button
+              type="button"
+              onClick={() => setWalletOpen((v) => !v)}
+              aria-expanded={walletOpen}
+              aria-label="Open wallet addresses and funding options"
+              className="flex h-10 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 shadow-[0_1px_2px_rgba(20,24,22,0.04)] transition-colors hover:border-[var(--emerald)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
+            >
+              <Wallet className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
               <span className="font-mono-tech text-xs font-semibold text-[var(--ink)] sm:text-sm">
                 {loading && !status ? '…' : `₦${cngnBalance}`}
               </span>
-            </div>
-            {status && !status.wallet.demoAsset ? (
-              <a
-                href="https://cngn.co/faucet"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-8 items-center justify-center gap-1 rounded-full bg-[var(--emerald)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--emerald-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
-                aria-label="Claim official test cNGN from cngn.co/faucet"
-              >
-                <span className="hidden sm:inline">Faucet</span>
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={onTopUp}
-                disabled={toppingUp || !status}
-                className="inline-flex h-8 min-w-[36px] items-center justify-center gap-1 rounded-full bg-[var(--emerald)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--emerald-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2 disabled:opacity-50"
-                aria-label="Mint 25,000 test cNGN to demo buyer wallet"
-              >
-                {toppingUp ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[var(--ink-subtle)] transition-transform ${walletOpen ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {walletOpen && status && (
+              <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xl">
+                <p className="font-mono-tech text-[11px] font-semibold uppercase tracking-wider text-[var(--emerald)]">
+                  Stellar Testnet Wallets
+                </p>
+
+                {/* Passkey Smart Account (C...) */}
+                {passkeyAccount && (
+                  <div className="mt-3 rounded-xl border border-[var(--emerald-border)] bg-[var(--emerald-soft)]/50 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--emerald)]">
+                        Passkey Smart Account (C…)
+                      </span>
+                      <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
+                        ₦{Number(passkeyAccount.balance).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <code className="font-mono-tech flex-1 truncate rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--ink)]">
+                        {passkeyAccount.contractId}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void copyAddr('c-addr', passkeyAccount.contractId)}
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--emerald)] hover:text-[var(--emerald)]"
+                      >
+                        {copiedKey === 'c-addr' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {copiedKey === 'c-addr' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    {onFundPasskey && (
+                      <button
+                        type="button"
+                        onClick={onFundPasskey}
+                        disabled={fundingPasskey}
+                        className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--emerald-hover)] disabled:opacity-50"
+                      >
+                        {fundingPasskey ? (
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {fundingPasskey ? 'Transferring cNGN…' : 'Bridge ₦1,000 from G-Wallet → Passkey'}
+                      </button>
+                    )}
+                  </div>
                 )}
-                <span className="hidden sm:inline">25k</span>
-              </button>
+
+                {/* Classic G-Address (Faucet Compatible) */}
+                <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[var(--ink)]">
+                      Classic Wallet (G… · Faucet Ready)
+                    </span>
+                    <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
+                      ₦{gBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <code className="font-mono-tech flex-1 truncate rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--ink)]">
+                      {gAddress}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void copyAddr('g-addr', gAddress)}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--emerald)] hover:text-[var(--emerald)]"
+                    >
+                      {copiedKey === 'g-addr' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {copiedKey === 'g-addr' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+
+                  {!status.wallet.demoAsset ? (
+                    <div className="mt-2.5 space-y-1.5">
+                      <a
+                        href="https://cngn.co/faucet"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--emerald-border)] bg-[var(--emerald-soft)] px-3 text-xs font-semibold text-[var(--emerald)] hover:bg-[var(--emerald)] hover:text-white"
+                      >
+                        Claim 5,000 Official cNGN at cngn.co/faucet
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                      <p className="text-[11px] leading-snug text-[var(--ink-subtle)]">
+                        <code className="font-mono-tech">cngn.co/faucet</code> only drips to{' '}
+                        <code className="font-mono-tech">G…</code> accounts with a trustline (already
+                        set up). Claim to your <code className="font-mono-tech">G…</code> address
+                        above, then click <strong>Bridge → Passkey</strong>.
+                      </p>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onTopUp}
+                      disabled={toppingUp}
+                      className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white hover:bg-[var(--emerald-hover)] disabled:opacity-50"
+                    >
+                      {toppingUp ? (
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      Mint ₦25,000 Test cNGN
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </div>
 
@@ -223,7 +368,7 @@ export function Header({
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2 disabled:opacity-50"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2 disabled:opacity-50"
             aria-label="Refresh Stellar balance and ledger status"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -233,3 +378,4 @@ export function Header({
     </header>
   );
 }
+
