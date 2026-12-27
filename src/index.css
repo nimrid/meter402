@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --surface-muted: #f0eee7;
+  --receipt: #fcfaf5;
+  --ink: #141816;
+  --ink-muted: #525b56;
+  --ink-subtle: #6e7872;
+  --border: #e5e0d5;
+  --border-strong: #cfc8b8;
+  --emerald: #0b5d44;
+  --emerald-hover: #084734;
+  --emerald-soft: #eaf5f0;
+  --emerald-border: #b8ddd0;
+  --amber: #a1520a;
+  --amber-soft: #fef6e7;
+  --amber-border: #f3d69b;
+  --danger: #9f2323;
+  --danger-soft: #fdf0f0;
+  --danger-border: #f1c3c3;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a,
+  input,
+  select {
+    font-family: inherit;
+  }
+}
+
+.font-display {
+  font-family: 'Instrument Serif', Georgia, serif;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Perforated receipt bottom edge */
+.receipt-edge {
+  position: relative;
+}
+.receipt-edge::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 8px;
+  background-image: linear-gradient(135deg, var(--receipt) 50%, transparent 50%),
+    linear-gradient(225deg, var(--receipt) 50%, transparent 50%);
+  background-size: 16px 16px;
+  background-repeat: repeat-x;
+  filter: drop-shadow(0 2px 1px rgba(20, 24, 22, 0.05));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .step-pulse {
+    animation: stepPulse 1.4s ease-in-out infinite;
+  }
+  .fade-in-up {
+    animation: fadeInUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+@keyframes stepPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+

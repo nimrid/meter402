@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-server
+.env
+data/receipts.json
+data/testnet-state.json
+data/agent-policy.json
+data/meter-state.json
+*.log
+.DS_Store
+contracts/meter-escrow/target
+
+
