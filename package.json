@@ -9,7 +9,7 @@
     "dev:api": "tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
-    "start": "node dist-server/index.js",
+    "start": "node dist-server/server/index.js",
     "setup:testnet": "tsx scripts/setup-testnet.ts",
     "agent:buy": "tsx scripts/agent-buy.ts",
     "mcp": "tsx server/mcp.ts",
