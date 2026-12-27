@@ -171,6 +171,7 @@ async function ensureSdexMaker(state: TestnetState): Promise<void> {
   state.makerPublic = maker.publicKey();
   state.makerSecret = maker.secret();
   state.sdexRateEurNgn = fx.rate;
+
   fs.writeFileSync(config.paths.testnetStateFile, JSON.stringify(state, null, 2));
   console.log(`[meter402] SDEX Maker ready: ${maker.publicKey()} (bid ${priceCngnInEurc} / ask ${priceEurcInCngn})`);
 }
@@ -238,10 +239,20 @@ async function bootstrapTestnetState(): Promise<TestnetState> {
   ]);
 
   const cngnAsset = new Asset(config.stellar.assetCode, issuer.publicKey());
+  const officialCngnAsset = new Asset(
+    config.stellar.assetCode,
+    config.stellar.officialTestnetIssuer,
+  );
 
-  // Establish trustlines for merchant & buyer
-  await submitClassicTx(merchant, [Operation.changeTrust({ asset: cngnAsset })]);
-  await submitClassicTx(buyer, [Operation.changeTrust({ asset: cngnAsset })]);
+  // Establish trustlines for merchant (both demo & official cNGN so official cNGN SAC transfers never fail with Error #13) & buyer
+  await submitClassicTx(merchant, [
+    Operation.changeTrust({ asset: cngnAsset }),
+    Operation.changeTrust({ asset: officialCngnAsset }),
+  ]);
+  await submitClassicTx(buyer, [
+    Operation.changeTrust({ asset: cngnAsset }),
+    Operation.changeTrust({ asset: officialCngnAsset }),
+  ]);
 
   // Seed buyer with 250,000 cNGN and merchant with 50,000 cNGN (refund float)
   await submitClassicTx(issuer, [
@@ -291,6 +302,11 @@ async function bootstrapTestnetState(): Promise<TestnetState> {
     createdAt: new Date().toISOString(),
     demoAsset: true,
   };
+
+  if (!config.stellar.demoMode) {
+    // Ensure official cNGN SAC is also deployed and merchant has official cNGN trustline
+    await ensureSacDeployed(merchant, officialCngnAsset).catch(() => undefined);
+  }
 
   fs.writeFileSync(config.paths.testnetStateFile, JSON.stringify(state, null, 2));
   await ensureSdexMaker(state);
