@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, ExternalLink, Info, Plug, ReceiptText, Zap } from 'lucide-react';
+import { Bot, ExternalLink, Info, ReceiptText, Zap } from 'lucide-react';
 import {
   fetchAgentState,
   fetchPasskeyBalance,
@@ -18,7 +18,6 @@ import {
   type ReceiptRecord,
   type ServiceOption,
   type ServiceVariation,
-  type SmartMeterState,
   type SystemStatus,
   type VendExtraFields,
   type VendKind,
@@ -26,6 +25,7 @@ import {
 } from './lib/api';
 import {
   addCngnTrustlineWithExtension,
+  addEurcTrustlineWithExtension,
   bridgeExtensionWalletToPasskey,
   connectExtensionWallet,
   fetchExtensionWalletState,
@@ -44,7 +44,6 @@ import {
 } from './lib/passkeyClient';
 import { Header, type AppTab } from './components/Header';
 import { LandingPage } from './components/LandingPage';
-import { ConnectHub } from './components/ConnectHub';
 import { VendingForm } from './components/VendingForm';
 import { ProtocolTrace, type ProtocolStep } from './components/ProtocolTrace';
 import { ReceiptCard } from './components/ReceiptCard';
@@ -83,11 +82,11 @@ export default function App() {
   const [services, setServices] = useState<ServiceOption[]>([]);
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [policy, setPolicy] = useState<AgentPolicySnapshot | null>(null);
-  const [meter, setMeter] = useState<SmartMeterState | null>(null);
   const [loading, setLoading] = useState(true);
   const [toppingUp, setToppingUp] = useState(false);
   const [fundingPasskey, setFundingPasskey] = useState(false);
   const [addingTrustline, setAddingTrustline] = useState(false);
+  const [gettingEurc, setGettingEurc] = useState(false);
   const [extensionBusy, setExtensionBusy] = useState(false);
   const [passkeyAccount, setPasskeyAccount] = useState<{ contractId: string; balance: string } | null>(null);
   const [extensionWallet, setExtensionWallet] = useState<ExtensionWalletState | null>(null);
@@ -123,8 +122,11 @@ export default function App() {
 
   const readRouteFromHash = (): { view: 'landing' | 'app'; tab: AppTab } => {
     const h = typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '';
-    if (h === 'pay' || h === 'agent' || h === 'receipts' || h === 'connect') {
+    if (h === 'pay' || h === 'agent' || h === 'receipts') {
       return { view: 'app', tab: h };
+    }
+    if (h === 'connect') {
+      return { view: 'app', tab: 'agent' };
     }
     return { view: 'landing', tab: 'pay' };
   };
@@ -173,7 +175,6 @@ export default function App() {
       setServices(svcs);
       setReceipts(recs);
       setPolicy(agent.policy);
-      setMeter(agent.meter);
       setActiveReceipt((prev) => prev ?? recs[0] ?? null);
       // Silently restore an existing Passkey Smart Account session if saved in IndexedDB
       const [restored, savedExists] = await Promise.all([
@@ -354,8 +355,66 @@ export default function App() {
     }
   };
 
+  const handleGetTestnetEurc = async () => {
+    if (!status || !extensionWallet || !status.wallet.eurcIssuerPublic) return;
+    setGettingEurc(true);
+    setFormError(null);
+    try {
+      if (!extensionWallet.hasEurcTrustline) {
+        await addEurcTrustlineWithExtension({
+          publicKey: extensionWallet.publicKey,
+          eurcIssuer: status.wallet.eurcIssuerPublic,
+          passphrase: status.wallet.passphrase,
+        });
+      }
+      const res = await fetch('/api/eurc/faucet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: extensionWallet.publicKey }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to mint Testnet EURC');
+      }
+      const updated = await fetchExtensionWalletState({
+        publicKey: extensionWallet.publicKey,
+        cngnCode: status.wallet.assetCode,
+        cngnIssuer: status.wallet.issuerPublic,
+        eurcIssuer: status.wallet.eurcIssuerPublic,
+      });
+      setExtensionWallet(updated);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to fund Testnet EURC');
+    } finally {
+      setGettingEurc(false);
+    }
+  };
+
   const handleFundPasskey = async () => {
-    if (!passkeyAccount || !status || !extensionWallet) return;
+    if (!passkeyAccount || !status) return;
+    // In local judge Demo Mode (CNGN_DEMO_MODE=true), allow 1-click demo cNGN funding via /api/passkey/fund
+    if (status.wallet.demoAsset && (!extensionWallet || Number(extensionWallet.cngnBalance) <= 0)) {
+      setFundingPasskey(true);
+      setFormError(null);
+      try {
+        const res = await fetch('/api/passkey/fund', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contractId: passkeyAccount.contractId, amount: 2500 }),
+        });
+        const data = (await res.json()) as { ok?: boolean; balance?: string; error?: string };
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Demo funding failed');
+        setPasskeyAccount((prev) => (prev ? { ...prev, balance: data.balance ?? prev.balance } : prev));
+        void fetchStatus().then(setStatus).catch(() => undefined);
+      } catch (err) {
+        setFormError(err instanceof Error ? err.message : 'Failed to fund demo Passkey wallet');
+      } finally {
+        setFundingPasskey(false);
+      }
+      return;
+    }
+
+    if (!extensionWallet) return;
     const available = Number(extensionWallet.cngnBalance);
     const bridgeAmt = Math.min(1000, available);
     if (bridgeAmt <= 0) {
@@ -590,10 +649,15 @@ export default function App() {
           meta: rec.refundTxHash ? `Refund ${rec.refundTxHash.slice(0, 6)}…` : undefined,
           href: rec.refundExplorerUrl,
         });
+      } else if (rec.status === 'failed') {
+        updateStep('vend', {
+          state: 'error',
+          subtitle: rec.providerMessage || 'Utility delivery failed — buyer can reclaim via MeterEscrow after expiry.',
+        });
       } else {
         updateStep('vend', {
           state: 'done',
-          subtitle: rec.token ? `Issued STS token ${rec.token}` : rec.providerMessage,
+          subtitle: rec.token ? `Issued code ${rec.token}` : rec.providerMessage,
         });
       }
 
@@ -620,7 +684,6 @@ export default function App() {
       void fetchAgentState()
         .then((a) => {
           setPolicy(a.policy);
-          setMeter(a.meter);
         })
         .catch(() => undefined);
     } catch (err) {
@@ -640,24 +703,19 @@ export default function App() {
 
   const TAB_META: Record<AppTab, { title: string; subtitle: string }> = {
     pay: {
-      title: 'Pay Utility Bills',
+      title: 'Pay Local Naira Bills',
       subtitle:
-        'Buy Nigerian prepaid electricity or airtime with cNGN or EURC — protected by Soroban MeterEscrow.',
+        'Pay Nigerian power, airtime, data, cable TV, exam PINs, or motor insurance in cNGN or EURC — protected by Soroban MeterEscrow.',
     },
     agent: {
-      title: 'Meter402 Agent & Guardrails',
+      title: 'AI Agents & Spending Guardrails',
       subtitle:
-        'Conversational payments, fail-closed spending caps, Protocol 27 on-chain delegation, and autonomous meter watchdog.',
+        'Connect Claude, ChatGPT, or Cursor via Remote MCP (/mcp), enforce 24h caps on-chain with your Passkey, and audit every agent call.',
     },
     receipts: {
       title: 'Settlement Ledger & Receipts',
       subtitle:
         'Inspect every live Stellar Testnet escrow lock, settlement proof, and automatic on-chain refund.',
-    },
-    connect: {
-      title: 'Connect AI & Developer API',
-      subtitle:
-        'Plug Meter402 into Claude, ChatGPT, or Cursor via Remote Streamable HTTP MCP (/mcp).',
     },
   };
 
@@ -669,6 +727,7 @@ export default function App() {
         toppingUp={toppingUp}
         fundingPasskey={fundingPasskey}
         addingTrustline={addingTrustline}
+        gettingEurc={gettingEurc}
         activeTab={activeTab}
         receiptCount={receipts.length}
         passkeyAccount={passkeyAccount}
@@ -683,6 +742,7 @@ export default function App() {
         onConnectExtension={() => void handleConnectExtension()}
         onDisconnectExtension={handleDisconnectExtension}
         onAddTrustline={() => void handleAddTrustline()}
+        onGetTestnetEurc={() => void handleGetTestnetEurc()}
         onFundPasskey={() => void handleFundPasskey()}
         onTopUp={handleTopUp}
         onRefresh={loadAll}
@@ -756,29 +816,26 @@ export default function App() {
           </div>
         )}
 
-        {/* Tab 2: AI Agent & Policy Guardrails */}
+        {/* Tab 2: AI Agents (MCP + Policy Firewall + Passkey Delegation) */}
         {activeTab === 'agent' && (
-          <div className="[&>section]:mt-0">
-            <AgentControlPanel
-              policy={policy}
-              meter={meter}
-              passkeyAccount={passkeyAccount}
-              delegating={delegating}
-              onDelegateAgent={(limit) => void handleDelegateAgent(limit)}
-              onUpdatePolicy={setPolicy}
-              onUpdateMeter={setMeter}
-              onNewReceipt={(rec) => {
-                setActiveReceipt(rec);
-                setReceipts((prev) => [rec, ...prev.filter((r) => r.requestId !== rec.requestId)]);
-                void fetchStatus().then(setStatus).catch(() => undefined);
-                if (passkeyAccount) {
-                  void fetchPasskeyBalance(passkeyAccount.contractId)
-                    .then((bal) => setPasskeyAccount((prev) => (prev ? { ...prev, balance: bal } : prev)))
-                    .catch(() => undefined);
-                }
-              }}
-            />
-          </div>
+          <AgentControlPanel
+            status={status}
+            policy={policy}
+            passkeyAccount={passkeyAccount}
+            delegating={delegating}
+            onDelegateAgent={(limit) => void handleDelegateAgent(limit)}
+            onUpdatePolicy={setPolicy}
+            onNewReceipt={(rec) => {
+              setActiveReceipt(rec);
+              setReceipts((prev) => [rec, ...prev.filter((r) => r.requestId !== rec.requestId)]);
+              void fetchStatus().then(setStatus).catch(() => undefined);
+              if (passkeyAccount) {
+                void fetchPasskeyBalance(passkeyAccount.contractId)
+                  .then((bal) => setPasskeyAccount((prev) => (prev ? { ...prev, balance: bal } : prev)))
+                  .catch(() => undefined);
+              }
+            }}
+          />
         )}
 
         {/* Tab 3: Receipts & Settlement Ledger */}
@@ -798,9 +855,6 @@ export default function App() {
             </div>
           </div>
         )}
-
-        {/* Tab 4: Connect AI & Developer API */}
-        {activeTab === 'connect' && <ConnectHub status={status} />}
 
         {/* Compact Transparent Testnet Footer */}
         <footer className="mt-10 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)]/60 p-4 text-xs leading-relaxed text-[var(--ink-muted)] sm:p-5">
@@ -840,13 +894,12 @@ export default function App() {
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md md:hidden"
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-3">
           {(
             [
-              { id: 'pay', label: 'Pay', icon: Zap },
-              { id: 'agent', label: 'Agent', icon: Bot },
+              { id: 'pay', label: 'Pay Bills', icon: Zap },
+              { id: 'agent', label: 'AI Agents', icon: Bot },
               { id: 'receipts', label: 'Receipts', icon: ReceiptText },
-              { id: 'connect', label: 'Connect AI', icon: Plug },
             ] as const
           ).map((item) => {
             const Icon = item.icon;

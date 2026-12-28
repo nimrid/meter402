@@ -19,6 +19,7 @@ import {
   getTestnetState,
   inspectAuthEntryKind,
   lockMeterEscrowX402,
+  mintTestnetEurcToAddress,
   refundAtomicCngnToEurc,
   refundCngnOnFailure,
   refundMeterEscrow,
@@ -40,13 +41,7 @@ import {
   setAgentDelegation,
   updateAgentPolicy,
 } from './policy.js';
-import {
-  getSmartMeterState,
-  runConsumerAgentChat,
-  runWatchdogCycle,
-  setAutoWatchdog,
-  simulateMeterDrain,
-} from './agent.js';
+import { executeAgentX402Purchase } from './agent.js';
 import { SERVICE_CATALOG, type PaymentAsset, type ReceiptRecord, type VendKind, type X402PaymentRequirements } from './types.js';
 import { checkVtpassStatus, fetchServiceVariations, generateVtpassRequestId, vendUtility, verifyMeter } from './vtpass.js';
 
@@ -211,11 +206,10 @@ app.get('/api/receipts', (_req, res) => {
   res.json({ receipts: loadReceipts() });
 });
 
-// Agent Policy Firewall & Autonomous Smart-Meter Watchdog
+// Agent Policy Firewall & Protocol 27 Delegation
 app.get('/api/agent/policy', (_req, res) => {
   res.json({
     policy: getPublicPolicySnapshot(),
-    meter: getSmartMeterState(),
   });
 });
 
@@ -271,28 +265,38 @@ app.post('/api/agent/policy-test', (req, res) => {
   });
 });
 
-app.post('/api/agent/meter/drain', (_req, res) => {
-  res.json({ meter: simulateMeterDrain(8.0) });
+const agentTestVendSchema = z.object({
+  kind: z.enum(['electricity', 'airtime', 'data', 'tv', 'education', 'insurance']).default('airtime'),
+  serviceId: z.string().default('mtn'),
+  target: z.string().min(5).default('08011111111'),
+  amountCngn: z.coerce.number().positive(),
 });
 
-app.post('/api/agent/watchdog/run', async (_req, res) => {
+app.post('/api/agent/test-vend', async (req, res) => {
+  const parsed = agentTestVendSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid test vend payload', details: parsed.error.flatten() });
+    return;
+  }
   try {
-    const result = await runWatchdogCycle();
-    res.status(result.purchase && !result.purchase.allowed ? 403 : 200).json({
+    const result = await executeAgentX402Purchase({
+      actor: 'agent-policy-test',
+      kind: parsed.data.kind,
+      serviceId: parsed.data.serviceId,
+      target: parsed.data.target,
+      amountCngn: parsed.data.amountCngn,
+    });
+    res.status(result.allowed ? (result.httpStatus ?? 200) : 403).json({
       ...result,
       policy: getPublicPolicySnapshot(),
     });
   } catch (err) {
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'Watchdog cycle failed',
-      meter: getSmartMeterState(),
+    res.status(400).json({
+      allowed: false,
+      error: err instanceof Error ? err.message : 'Agent test purchase failed',
+      policy: getPublicPolicySnapshot(),
     });
   }
-});
-
-app.post('/api/agent/watchdog/toggle', (req, res) => {
-  const enabled = Boolean((req.body as { enabled?: boolean })?.enabled);
-  res.json({ meter: setAutoWatchdog(enabled) });
 });
 
 const delegationSchema = z.object({
@@ -323,24 +327,6 @@ app.post('/api/agent/delegate', async (req, res) => {
 
 app.delete('/api/agent/delegate', (_req, res) => {
   res.json({ ok: true, policy: clearAgentDelegation() });
-});
-
-app.post('/api/agent/chat', async (req, res) => {
-  const message = String((req.body as { message?: string })?.message ?? '').trim();
-  if (!message) {
-    res.status(400).json({ error: 'Message is required' });
-    return;
-  }
-  try {
-    const result = await runConsumerAgentChat(message);
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'Agent request failed',
-      policy: getPublicPolicySnapshot(),
-      meter: getSmartMeterState(),
-    });
-  }
 });
 
 // Sliding-window IP rate limiter for gas-sponsored /api/relayer (prevents XLM Sybil drain)
@@ -402,6 +388,30 @@ app.post('/api/relayer', async (req, res) => {
     auth: Array.isArray(auth) ? auth : [],
   });
   res.status(result.success ? 200 : 400).json(result);
+});
+
+app.post('/api/eurc/faucet', async (req, res) => {
+  const clientIp = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'unknown')
+    .split(',')[0]
+    .trim();
+  if (isRelayerRateLimited(clientIp)) {
+    res.status(429).json({ ok: false, error: 'Rate limit exceeded. Please wait a few minutes.' });
+    return;
+  }
+  const address = String((req.body as { address?: string })?.address ?? '').trim();
+  if (!address.startsWith('G') || address.length !== 56) {
+    res.status(400).json({ ok: false, error: 'Provide a valid 56-character Stellar G… wallet address.' });
+    return;
+  }
+  try {
+    const result = await mintTestnetEurcToAddress(address, 50);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to send Testnet EURC (add EURC trustline first).',
+    });
+  }
 });
 
 app.get('/api/passkey/balance/:contractId', async (req, res) => {
@@ -516,6 +526,8 @@ function buildPaymentHeader(req: express.Request): {
   }
 }
 
+const inFlightReplayKeys = new Set<string>();
+
 async function handleVendWithX402(req: express.Request, res: express.Response, kind: VendKind) {
   const parsed = vendSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -540,9 +552,14 @@ async function handleVendWithX402(req: express.Request, res: express.Response, k
   const payment = buildPaymentHeader(req);
   const fx = await getEurNgnRate();
   const isAtomicSwap = asset === 'EURC';
-  const eurcEstimate = ngnToEurc(amount, fx.rate);
-  // 2% slippage bound enforced atomically on Stellar L1 SDEX
-  const sendMaxEurc = (Number(eurcEstimate) * 1.02).toFixed(2);
+  const stateForQuote = isAtomicSwap ? await getTestnetState() : null;
+  const effectiveRate =
+    stateForQuote?.sdexRateEurNgn && stateForQuote.sdexRateEurNgn > 0
+      ? Math.min(fx.rate, stateForQuote.sdexRateEurNgn)
+      : fx.rate;
+  const eurcEstimate = ngnToEurc(amount, effectiveRate);
+  // 3% slippage bound (4 decimals, min €0.01 cushion) enforced atomically on Stellar L1 SDEX
+  const sendMaxEurc = Math.max(Number(eurcEstimate) * 1.03, Number(eurcEstimate) + 0.01).toFixed(4);
   const chargeAmountDecimal = isAtomicSwap ? eurcEstimate : amount.toFixed(2);
 
   // Step 1: No payment proof header yet -> return genuine HTTP 402 Payment Required challenge!
@@ -600,17 +617,11 @@ async function handleVendWithX402(req: express.Request, res: express.Response, k
     return;
   }
 
-  // Idempotency guard so retries never double-vend
   const requestId = payment.receiptRef || parsed.data.receiptRef || generateVtpassRequestId();
-  const existing = findReceiptByRequestId(requestId);
-  if (existing) {
-    res.json({ ok: true, idempotent: true, receipt: existing });
-    return;
-  }
-
   const replayKey = payment.innerTxXdr ?? payment.authEntryXdr!;
-  // Anti-replay firewall: block reused signed payloads before touching RPC/Horizon
-  if (isAuthEntryReplayed(replayKey)) {
+
+  // Anti-replay firewall (in-flight TOCTOU lock + persisted SHA-256 cache)
+  if (inFlightReplayKeys.has(replayKey) || isAuthEntryReplayed(replayKey)) {
     appendAuditEntry({
       actor: 'x402-gateway',
       action: `vend_${kind}`,
@@ -618,16 +629,16 @@ async function handleVendWithX402(req: express.Request, res: express.Response, k
       target: target.trim(),
       amountCngn: amount,
       decision: 'REPLAY_BLOCKED',
-      reason: 'Duplicate signed payment payload rejected before settlement.',
+      reason: 'Duplicate or concurrent signed payment payload rejected before settlement.',
     });
     res.status(409).json({
       error: 'Replay blocked',
-      message: 'This signed payment payload has already been consumed.',
+      message: 'This signed payment payload has already been consumed or is currently settling.',
     });
     return;
   }
 
-  // Enforce strict asset-to-scheme matching so callers cannot mismatch proof types
+  // Enforce strict asset-to-scheme matching before touching RPC/Horizon or idempotency cache
   if (isAtomicSwap && !payment.innerTxXdr) {
     res.status(402).json({
       error: 'Scheme mismatch',
@@ -642,6 +653,18 @@ async function handleVendWithX402(req: express.Request, res: express.Response, k
     });
     return;
   }
+
+  // Prevent duplicate request_id collisions without leaking prior receipt data to unauthenticated callers
+  const existing = findReceiptByRequestId(requestId);
+  if (existing) {
+    res.status(409).json({
+      error: 'Duplicate request_id',
+      message: 'This receiptRef has already been processed. Request a fresh HTTP 402 challenge.',
+    });
+    return;
+  }
+
+  inFlightReplayKeys.add(replayKey);
 
   // Step 2: Lock in MeterEscrow (trustless BRIJ-style escrow) OR settle atomically on Stellar Testnet
   let settlement: { txHash: string; buyerAddress: string; explorerUrl: string };
@@ -686,6 +709,8 @@ async function handleVendWithX402(req: express.Request, res: express.Response, k
       message: err instanceof Error ? err.message : 'Unable to settle payment on Stellar',
     });
     return;
+  } finally {
+    inFlightReplayKeys.delete(replayKey);
   }
 
   // Step 3: Call VTpass Sandbox (no simulator fallback)
@@ -711,20 +736,27 @@ async function handleVendWithX402(req: express.Request, res: express.Response, k
         .createHash('sha256')
         .update(`${requestId}:${service.id}:${target.trim()}:${vend.token ?? ''}:${vend.units ?? ''}:${vend.providerCode}`)
         .digest('hex');
-      try {
-        const settled = await settleMeterEscrow({
-          orderId: requestId,
-          receiptHashHex,
-        });
-        settlement = {
-          ...settlement,
-          txHash: settled.settleTxHash,
-          explorerUrl: settled.settleExplorerUrl,
-        };
-        escrowReceiptHash = settled.receiptHashHex;
-      } catch (err) {
-        // Utility was already delivered, keep lock tx visible and log warning
-        console.error('[meter402] MeterEscrow.settle warning after vend delivery:', err);
+      let settledOk = false;
+      for (let attempt = 0; attempt < 2 && !settledOk; attempt++) {
+        try {
+          const settled = await settleMeterEscrow({
+            orderId: requestId,
+            receiptHashHex,
+          });
+          settlement = {
+            ...settlement,
+            txHash: settled.settleTxHash,
+            explorerUrl: settled.settleExplorerUrl,
+          };
+          escrowReceiptHash = settled.receiptHashHex;
+          settledOk = true;
+        } catch (err) {
+          console.error(`[meter402] MeterEscrow.settle attempt ${attempt + 1} failed:`, err);
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+      if (!settledOk) {
+        console.error(`[meter402] CRITICAL: Utility delivered for ${requestId}, but MeterEscrow.settle failed after retry.`);
       }
     } else {
       try {

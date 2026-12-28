@@ -27,6 +27,7 @@ export interface ExtensionWalletState {
   eurcBalance: string;
   xlmBalance: string;
   hasCngnTrustline: boolean;
+  hasEurcTrustline: boolean;
   fundedOnTestnet: boolean;
 }
 
@@ -93,6 +94,7 @@ export async function fetchExtensionWalletState(params: {
       eurcBalance: params.eurcIssuer ? readAssetBalance(account, 'EURC', params.eurcIssuer) : '0.00',
       xlmBalance: readAssetBalance(account, 'XLM'),
       hasCngnTrustline: checkTrustline(account, params.cngnCode, params.cngnIssuer),
+      hasEurcTrustline: params.eurcIssuer ? checkTrustline(account, 'EURC', params.eurcIssuer) : false,
       fundedOnTestnet: true,
     };
   } catch {
@@ -102,6 +104,7 @@ export async function fetchExtensionWalletState(params: {
       eurcBalance: '0.00',
       xlmBalance: '0.00',
       hasCngnTrustline: false,
+      hasEurcTrustline: false,
       fundedOnTestnet: false,
     };
   }
@@ -194,6 +197,47 @@ export async function addCngnTrustlineWithExtension(params: {
     );
   }
 
+  const submitted = await horizon.submitTransaction(
+    TransactionBuilder.fromXDR(signed.signedTxXdr, params.passphrase),
+  );
+  return submitted.hash;
+}
+
+/**
+ * Adds the Testnet EURC trustline inside Freighter / Varial so the user can
+ * receive Testnet EURC and run atomic SDEX EURC -> exact cNGN swaps.
+ */
+export async function addEurcTrustlineWithExtension(params: {
+  publicKey: string;
+  eurcIssuer: string;
+  passphrase: string;
+  horizonUrl?: string;
+}): Promise<string> {
+  const horizon = new Horizon.Server(params.horizonUrl ?? DEFAULT_HORIZON_URL);
+  const account = await horizon.loadAccount(params.publicKey);
+  const tx = new TransactionBuilder(account, {
+    fee: '1000',
+    networkPassphrase: params.passphrase,
+  })
+    .addOperation(
+      Operation.changeTrust({
+        asset: new Asset('EURC', params.eurcIssuer),
+      }),
+    )
+    .setTimeout(60)
+    .build();
+
+  const signed = await signTransaction(tx.toXDR(), {
+    networkPassphrase: params.passphrase,
+    address: params.publicKey,
+  });
+  if (signed.error || !signed.signedTxXdr) {
+    throw new Error(
+      typeof signed.error === 'string'
+        ? signed.error
+        : signed.error?.message || 'EURC trustline signature was rejected in wallet.',
+    );
+  }
   const submitted = await horizon.submitTransaction(
     TransactionBuilder.fromXDR(signed.signedTxXdr, params.passphrase),
   );

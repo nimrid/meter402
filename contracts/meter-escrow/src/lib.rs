@@ -110,12 +110,12 @@ impl MeterEscrow {
 
         order.merchant.require_auth();
 
-        let client = token::Client::new(&env, &order.token);
-        client.transfer(&env.current_contract_address(), &order.merchant, &order.amount);
-
         order.status = OrderStatus::Settled;
         order.receipt_hash = Some(receipt_hash);
         env.storage().persistent().set(&key, &order);
+
+        let client = token::Client::new(&env, &order.token);
+        client.transfer(&env.current_contract_address(), &order.merchant, &order.amount);
         Ok(order)
     }
 
@@ -134,11 +134,11 @@ impl MeterEscrow {
 
         order.merchant.require_auth();
 
-        let client = token::Client::new(&env, &order.token);
-        client.transfer(&env.current_contract_address(), &order.buyer, &order.amount);
-
         order.status = OrderStatus::Refunded;
         env.storage().persistent().set(&key, &order);
+
+        let client = token::Client::new(&env, &order.token);
+        client.transfer(&env.current_contract_address(), &order.buyer, &order.amount);
         Ok(order)
     }
 
@@ -159,11 +159,11 @@ impl MeterEscrow {
             return Err(EscrowError::NotExpiredYet);
         }
 
-        let client = token::Client::new(&env, &order.token);
-        client.transfer(&env.current_contract_address(), &order.buyer, &order.amount);
-
         order.status = OrderStatus::Refunded;
         env.storage().persistent().set(&key, &order);
+
+        let client = token::Client::new(&env, &order.token);
+        client.transfer(&env.current_contract_address(), &order.buyer, &order.amount);
         Ok(order)
     }
 

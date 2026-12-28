@@ -103,7 +103,7 @@ export function createMeter402McpServer(): McpServer {
 
   server.tool(
     'vend_electricity',
-    'Purchase prepaid electricity via Meter402 HTTP 402 + MeterEscrow + cNGN on Stellar Testnet. Enforces the spending policy firewall before signing and auto-refunds on delivery failure.',
+    'Purchase prepaid electricity via Meter402 HTTP 402 + cNGN on Stellar Testnet. Enforces the Policy Firewall and Protocol 27 on-chain SpendingLimitPolicy (or MeterEscrow for standalone agent keys) and auto-refunds on delivery failure.',
     {
       serviceId: z.string().default('ikeja-electric'),
       meterNumber: z.string().min(6).default('1111111111111'),
@@ -128,7 +128,7 @@ export function createMeter402McpServer(): McpServer {
 
   server.tool(
     'vend_airtime',
-    'Purchase Nigerian mobile airtime VTU via Meter402 HTTP 402 + MeterEscrow + cNGN on Stellar Testnet. Enforces the spending policy firewall before signing.',
+    'Purchase Nigerian mobile airtime VTU via Meter402 HTTP 402 + cNGN on Stellar Testnet. Enforces the Policy Firewall and Protocol 27 on-chain SpendingLimitPolicy (or MeterEscrow for standalone agent keys) and auto-refunds on delivery failure.',
     {
       serviceId: z.string().default('mtn'),
       phoneNumber: z.string().min(6).default('08011111111'),

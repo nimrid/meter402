@@ -19,7 +19,7 @@ import type { SystemStatus } from '../lib/api';
 
 interface LandingPageProps {
   status: SystemStatus | null;
-  onOpenApp: (tab?: 'pay' | 'agent' | 'receipts' | 'connect') => void;
+  onOpenApp: (tab?: 'pay' | 'agent' | 'receipts') => void;
 }
 
 const LIVE_CATEGORIES = [
@@ -73,7 +73,7 @@ export function LandingPage({ status, onOpenApp }: LandingPageProps) {
             </a>
             <button
               type="button"
-              onClick={() => onOpenApp('connect')}
+              onClick={() => onOpenApp('agent')}
               className="rounded transition-colors hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)]"
             >
               Claude &amp; ChatGPT MCP
@@ -126,7 +126,7 @@ export function LandingPage({ status, onOpenApp }: LandingPageProps) {
 
               <button
                 type="button"
-                onClick={() => onOpenApp('connect')}
+                onClick={() => onOpenApp('agent')}
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-5 py-3 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--emerald)] hover:text-[var(--emerald)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
               >
                 <Plug className="h-4 w-4 text-[var(--emerald)]" aria-hidden="true" />
@@ -375,7 +375,7 @@ export function LandingPage({ status, onOpenApp }: LandingPageProps) {
 
             <button
               type="button"
-              onClick={() => onOpenApp('connect')}
+              onClick={() => onOpenApp('agent')}
               className="group rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 text-left transition-colors hover:border-[var(--emerald)]"
             >
               <p className="text-[11px] font-semibold text-[var(--ink-subtle)]">Remote MCP Endpoint</p>

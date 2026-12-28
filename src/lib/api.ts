@@ -219,39 +219,26 @@ export interface AgentPolicySnapshot {
   updatedAt: string;
 }
 
-export interface SmartMeterState {
-  meterNumber: string;
+export async function testAgentVendApi(payload: {
+  kind: VendKind;
   serviceId: string;
-  remainingKwh: number;
-  lowThresholdKwh: number;
-  rechargeAmountCngn: number;
-  autoWatchdogEnabled?: boolean;
-  lastCheckedAt: string;
-  lastAction: string;
-}
-
-export interface AgentChatToolTrace {
-  tool: string;
-  status: 'ok' | 'blocked' | 'error';
-  summary: string;
-}
-
-export interface AgentChatResponse {
-  reply: string;
-  toolCalls: AgentChatToolTrace[];
+  target: string;
+  amountCngn: number;
+}): Promise<{
+  allowed: boolean;
+  policyCode?: string;
+  policyReason?: string;
+  error?: string;
   receipt?: ReceiptRecord;
   policy: AgentPolicySnapshot;
-  meter: SmartMeterState;
-}
-
-export async function sendAgentChatApi(message: string): Promise<AgentChatResponse> {
-  const res = await fetch('/api/agent/chat', {
+}> {
+  const res = await fetch('/api/agent/test-vend', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Agent chat request failed');
+  if (!data.policy) throw new Error(data.error || 'Agent test purchase failed');
   return data;
 }
 
@@ -278,20 +265,8 @@ export async function clearAgentDelegationApi(): Promise<AgentPolicySnapshot> {
   return data.policy;
 }
 
-export async function toggleAutoWatchdogApi(enabled: boolean): Promise<SmartMeterState> {
-  const res = await fetch('/api/agent/watchdog/toggle', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to toggle watchdog');
-  return data.meter;
-}
-
 export async function fetchAgentState(): Promise<{
   policy: AgentPolicySnapshot;
-  meter: SmartMeterState;
 }> {
   const res = await fetch('/api/agent/policy');
   const data = await res.json();
@@ -326,31 +301,6 @@ export async function testAgentPolicyApi(payload: {
   });
   const data = await res.json();
   if (!data.policy) throw new Error(data.error || 'Policy test failed');
-  return data;
-}
-
-export async function drainMeterApi(): Promise<SmartMeterState> {
-  const res = await fetch('/api/agent/meter/drain', { method: 'POST' });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to simulate meter drain');
-  return data.meter;
-}
-
-export async function runWatchdogApi(): Promise<{
-  triggered: boolean;
-  reason: string;
-  meter: SmartMeterState;
-  policy: AgentPolicySnapshot;
-  purchase?: {
-    allowed: boolean;
-    policyCode: string;
-    policyReason: string;
-    receipt?: ReceiptRecord;
-  };
-}> {
-  const res = await fetch('/api/agent/watchdog/run', { method: 'POST' });
-  const data = await res.json();
-  if (!data.meter) throw new Error(data.error || 'Watchdog cycle failed');
   return data;
 }
 

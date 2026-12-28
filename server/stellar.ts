@@ -34,6 +34,23 @@ const sorobanRpc = new rpc.Server(config.stellar.rpcUrl);
 let cachedState: TestnetState | null = null;
 let initPromise: Promise<TestnetState> | null = null;
 
+// In-process async mutex serializing all merchantSecret-signed submissions to prevent Stellar tx_bad_seq collisions
+let merchantTxTail: Promise<void> = Promise.resolve();
+async function withMerchantTxLock<T>(fn: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const next = new Promise<void>((r) => {
+    release = r;
+  });
+  const prev = merchantTxTail;
+  merchantTxTail = prev.then(() => next);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 function ensureDataDir() {
   if (!fs.existsSync(config.paths.dataDir)) {
     fs.mkdirSync(config.paths.dataDir, { recursive: true });
@@ -217,7 +234,9 @@ async function bootstrapTestnetState(): Promise<TestnetState> {
       await ensureSdexMaker(parsed);
       // Ensure dedicated Agent Ed25519 keypair exists (External signer — needs 0 XLM)
       if (!parsed.agentPublic || !parsed.agentSecret) {
-        const agentKp = Keypair.random();
+        const agentKp = process.env.AGENT_SECRET_KEY
+    ? Keypair.fromSecret(process.env.AGENT_SECRET_KEY)
+    : Keypair.random();
         parsed.agentPublic = agentKp.publicKey();
         parsed.agentSecret = agentKp.secret();
         fs.writeFileSync(config.paths.testnetStateFile, JSON.stringify(parsed, null, 2));
@@ -229,12 +248,14 @@ async function bootstrapTestnetState(): Promise<TestnetState> {
 
   console.log('[meter402] Bootstrapping fresh Stellar Testnet accounts + cNGN SAC...');
   const issuer = Keypair.random();
-  const merchant = Keypair.random();
+  const merchant = process.env.MERCHANT_SECRET_KEY
+    ? Keypair.fromSecret(process.env.MERCHANT_SECRET_KEY)
+    : Keypair.random();
   const buyer = Keypair.random();
 
   await Promise.all([
     fundWithFriendbot(issuer.publicKey()),
-    fundWithFriendbot(merchant.publicKey()),
+    horizon.loadAccount(merchant.publicKey()).catch(() => fundWithFriendbot(merchant.publicKey())),
     fundWithFriendbot(buyer.publicKey()),
   ]);
 
@@ -283,7 +304,9 @@ async function bootstrapTestnetState(): Promise<TestnetState> {
   ]);
   const eurcSacContractId = await ensureSacDeployed(merchant, eurcAsset);
 
-  const agentKp = Keypair.random();
+  const agentKp = process.env.AGENT_SECRET_KEY
+    ? Keypair.fromSecret(process.env.AGENT_SECRET_KEY)
+    : Keypair.random();
   const state: TestnetState = {
     network: config.stellar.network,
     assetCode: config.stellar.assetCode,
@@ -590,7 +613,8 @@ export async function lockMeterEscrowX402(params: {
   amountStroops: bigint;
   ttlLedgers?: number;
 }): Promise<{ txHash: string; buyerAddress: string; explorerUrl: string; orderId: string }> {
-  const state = await getTestnetState();
+  return withMerchantTxLock(async () => {
+    const state = await getTestnetState();
   const latestLedger = await getLatestLedger();
   const activeCngn = getActiveCngnConfig(state);
   const escrowContractId = config.stellar.meterEscrowContractId;
@@ -666,6 +690,7 @@ export async function lockMeterEscrowX402(params: {
   }
 
   throw new Error(`Timed out confirming MeterEscrow.lock tx ${sent.hash}`);
+  });
 }
 
 /**
@@ -676,7 +701,8 @@ export async function settleMeterEscrow(params: {
   orderId: string;
   receiptHashHex: string;
 }): Promise<{ settleTxHash: string; settleExplorerUrl: string; receiptHashHex: string }> {
-  const state = await getTestnetState();
+  return withMerchantTxLock(async () => {
+    const state = await getTestnetState();
   const merchant = Keypair.fromSecret(state.merchantSecret);
   const merchantAccount = await sorobanRpc.getAccount(merchant.publicKey());
   const escrow = new Contract(config.stellar.meterEscrowContractId);
@@ -718,6 +744,7 @@ export async function settleMeterEscrow(params: {
     }
   }
   throw new Error(`Timed out confirming MeterEscrow.settle ${sent.hash}`);
+  });
 }
 
 /**
@@ -726,7 +753,8 @@ export async function settleMeterEscrow(params: {
 export async function refundMeterEscrow(params: {
   orderId: string;
 }): Promise<{ refundTxHash: string; refundExplorerUrl: string }> {
-  const state = await getTestnetState();
+  return withMerchantTxLock(async () => {
+    const state = await getTestnetState();
   const merchant = Keypair.fromSecret(state.merchantSecret);
   const merchantAccount = await sorobanRpc.getAccount(merchant.publicKey());
   const escrow = new Contract(config.stellar.meterEscrowContractId);
@@ -765,6 +793,7 @@ export async function refundMeterEscrow(params: {
     }
   }
   throw new Error(`Timed out confirming MeterEscrow.refund_by_merchant ${sent.hash}`);
+  });
 }
 
 export async function settleX402AuthEntry(params: {
@@ -1004,24 +1033,63 @@ export async function fundPasskeySmartAccount(contractId: string, amountCngn = 1
   return { txHash, explorerUrl: explorerTxUrl(txHash), balance };
 }
 
+const ALLOWED_RELAY_INVOKE_FNS = new Set([
+  'add_context_rule',
+  'remove_context_rule',
+  'update_context_rule_name',
+  'update_context_rule_valid_until',
+  'add_signer',
+  'remove_signer',
+  'add_policy',
+  'remove_policy',
+  'update_policy',
+  'lock',
+  'claim_expired_refund',
+]);
+
+function assertAllowedRelayHostFunction(hostFn: xdr.HostFunction): void {
+  if (hostFn.type === 'hostFunctionTypeCreateContractV2') {
+    const exec = hostFn.createContractV2.executable;
+    if (exec.type !== 'contractExecutableWasm') {
+      throw new Error('Relayer only sponsors WASM smart-account deployments');
+    }
+    const wasmHex = Buffer.from(exec.wasmHash as unknown as Uint8Array).toString('hex');
+    if (wasmHex !== SMART_ACCOUNT_WASM_HASH_V080) {
+      throw new Error(`Relayer rejected unauthorized WASM hash (${wasmHex.slice(0, 12)}…)`);
+    }
+    return;
+  }
+  if (hostFn.type === 'hostFunctionTypeInvokeContract') {
+    const fnName = hostFn.invokeContract.functionName.toString();
+    if (!ALLOWED_RELAY_INVOKE_FNS.has(fnName)) {
+      throw new Error(`Relayer rejected unauthorized contract function "${fnName}"`);
+    }
+    return;
+  }
+  throw new Error(`Relayer rejected unauthorized HostFunction type "${hostFn.type}"`);
+}
+
 /**
  * Self-hosted fee-sponsoring relayer endpoint compatible with smart-account-kit's
- * RelayerClient.send(func, auth). Sponsors smart-account deployments (CreateContractV2)
- * and InvokeHostFunction calls on Stellar Testnet with zero external API keys.
+ * RelayerClient.send(func, auth). Strictly whitelists OpenZeppelin v0.8.0 smart-account
+ * deployments and admin/escrow calls, serialized via merchant tx lock.
  */
 export async function relayHostFunction(params: {
   func: string;
   auth: string[];
 }): Promise<{ success: boolean; hash?: string; status?: string; error?: string }> {
-  try {
-    const state = await getTestnetState();
-    const sponsor = Keypair.fromSecret(state.merchantSecret);
-    const sponsorAccount = await sorobanRpc.getAccount(sponsor.publicKey());
+  return withMerchantTxLock(async () => {
+    try {
+      const hostFn = xdr.HostFunction.fromXDR(params.func, 'base64');
+      assertAllowedRelayHostFunction(hostFn);
 
-    const hostFn = xdr.HostFunction.fromXDR(params.func, 'base64');
-    const authEntries = (params.auth ?? []).map((a) =>
-      xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64'),
-    );
+      const state = await getTestnetState();
+      const sponsor = Keypair.fromSecret(state.merchantSecret);
+      const sponsorAccount = await sorobanRpc.getAccount(sponsor.publicKey());
+
+      const authEntries = (params.auth ?? []).map((a) =>
+        xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64'),
+      );
 
     const rawTx = new TransactionBuilder(sponsorAccount, {
       fee: '200000',
@@ -1065,7 +1133,8 @@ export async function relayHostFunction(params: {
       success: false,
       error: err instanceof Error ? err.message : 'Relayer submission failed',
     };
-  }
+    }
+  });
 }
 
 export async function getSdexOrderbookSummary(): Promise<{
@@ -1098,6 +1167,32 @@ export async function getSdexOrderbookSummary(): Promise<{
  * `pathPaymentStrictReceive` (EURC -> exact CNGN delivered to merchant),
  * wrapped in a facilitator-sponsored fee-bump transaction so the buyer pays 0 XLM gas.
  */
+export async function mintTestnetEurcToAddress(
+  destinationPublic: string,
+  amount = 50,
+): Promise<{ txHash: string; explorerUrl: string }> {
+  if (config.stellar.network !== 'testnet') {
+    throw new Error('Testnet EURC faucet is only available on Stellar Testnet.');
+  }
+  if (!destinationPublic.startsWith('G') || destinationPublic.length !== 56) {
+    throw new Error('Expected a valid 56-character Stellar G… public key.');
+  }
+  const state = await getTestnetState();
+  if (!state.eurcIssuerSecret || !state.eurcIssuerPublic) {
+    throw new Error('Testnet EURC issuer not initialized.');
+  }
+  const eurcIssuer = Keypair.fromSecret(state.eurcIssuerSecret);
+  const eurcAsset = new Asset('EURC', state.eurcIssuerPublic);
+  const hash = await submitClassicTx(eurcIssuer, [
+    Operation.payment({
+      destination: destinationPublic,
+      asset: eurcAsset,
+      amount: amount.toFixed(2),
+    }),
+  ]);
+  return { txHash: hash, explorerUrl: explorerTxUrl(hash) };
+}
+
 export async function settleAtomicPathPayment(params: {
   innerTxXdr: string;
   expectedDestAmount: string;
@@ -1109,10 +1204,11 @@ export async function settleAtomicPathPayment(params: {
   sourceAmountPaid: string;
   destAmountReceived: string;
 }> {
-  const state = await getTestnetState();
-  if (!state.eurcIssuerPublic) {
-    throw new Error('EURC asset not initialized on testnet');
-  }
+  return withMerchantTxLock(async () => {
+    const state = await getTestnetState();
+    if (!state.eurcIssuerPublic) {
+      throw new Error('EURC asset not initialized on testnet');
+    }
 
   const innerTx = TransactionBuilder.fromXDR(params.innerTxXdr, config.stellar.passphrase);
   if (innerTx instanceof FeeBumpTransaction || innerTx.operations.length !== 1) {
@@ -1151,7 +1247,26 @@ export async function settleAtomicPathPayment(params: {
   );
   feeBump.sign(sponsor);
 
-  const submitted = await horizon.submitTransaction(feeBump);
+  let submitted: Awaited<ReturnType<typeof horizon.submitTransaction>>;
+  try {
+    submitted = await horizon.submitTransaction(feeBump);
+  } catch (err: unknown) {
+    const codes = (
+      err as { response?: { data?: { extras?: { result_codes?: { transaction?: string; operations?: string[]; inner_transaction?: string } } } } }
+    )?.response?.data?.extras?.result_codes;
+    if (codes) {
+      const opCodes = (codes.operations ?? []).join(', ');
+      if (opCodes.includes('op_no_trust') || opCodes.includes('op_underfunded')) {
+        throw new Error(
+          `Atomic EURC swap failed (${opCodes}): your Freighter wallet needs a Testnet EURC trustline and balance. Click "Get €50 Testnet EURC" in the top-right Wallet menu.`,
+        );
+      }
+      throw new Error(
+        `Stellar Horizon rejected atomic EURC swap (${codes.transaction ?? 'tx_failed'}${opCodes ? `: ${opCodes}` : ''}).`,
+      );
+    }
+    throw err;
+  }
 
   // Read the exact confirmed EURC paid from Horizon operation effects (zero guesswork!)
   let sourceAmountPaid = op.sendMax;
@@ -1174,6 +1289,7 @@ export async function settleAtomicPathPayment(params: {
     sourceAmountPaid,
     destAmountReceived,
   };
+  });
 }
 
 export async function refundAtomicCngnToEurc(params: {

@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Fingerprint,
   LogOut,
-  Plug,
   Plus,
   ReceiptText,
   RefreshCw,
@@ -19,7 +18,7 @@ import type { SystemStatus } from '../lib/api';
 
 import type { ExtensionWalletState } from '../lib/stellarWallet';
 
-export type AppTab = 'pay' | 'agent' | 'receipts' | 'connect';
+export type AppTab = 'pay' | 'agent' | 'receipts';
 
 interface HeaderProps {
   status: SystemStatus | null;
@@ -27,6 +26,7 @@ interface HeaderProps {
   toppingUp: boolean;
   fundingPasskey?: boolean;
   addingTrustline?: boolean;
+  gettingEurc?: boolean;
   activeTab: AppTab;
   receiptCount: number;
   passkeyAccount: { contractId: string; balance: string } | null;
@@ -41,6 +41,7 @@ interface HeaderProps {
   onConnectExtension: () => void;
   onDisconnectExtension: () => void;
   onAddTrustline: () => void;
+  onGetTestnetEurc?: () => void;
   onFundPasskey?: () => void;
   onTopUp: () => void;
   onRefresh: () => void;
@@ -52,6 +53,7 @@ export function Header({
   toppingUp,
   fundingPasskey = false,
   addingTrustline = false,
+  gettingEurc = false,
   activeTab,
   receiptCount,
   passkeyAccount,
@@ -66,6 +68,7 @@ export function Header({
   onConnectExtension,
   onDisconnectExtension,
   onAddTrustline,
+  onGetTestnetEurc,
   onFundPasskey,
   onTopUp,
   onRefresh,
@@ -113,9 +116,8 @@ export function Header({
 
   const navItems: Array<{ id: AppTab; label: string; icon: typeof Zap; badge?: number }> = [
     { id: 'pay', label: 'Pay Bills', icon: Zap },
-    { id: 'agent', label: 'AI Agent', icon: Bot },
+    { id: 'agent', label: 'AI Agents', icon: Bot },
     { id: 'receipts', label: 'Receipts', icon: ReceiptText, badge: receiptCount > 0 ? receiptCount : undefined },
-    { id: 'connect', label: 'Connect AI', icon: Plug },
   ];
 
   return (
@@ -302,7 +304,7 @@ export function Header({
                       <button
                         type="button"
                         onClick={onFundPasskey}
-                        disabled={fundingPasskey || !extensionWallet || gBalance <= 0}
+                        disabled={fundingPasskey || (!status.wallet.demoAsset && (!extensionWallet || gBalance <= 0))}
                         className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--emerald)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--emerald-hover)] disabled:opacity-50"
                       >
                         {fundingPasskey ? (
@@ -311,10 +313,14 @@ export function Header({
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
                         {fundingPasskey
-                          ? 'Signing in Freighter…'
+                          ? status.wallet.demoAsset
+                            ? 'Funding Demo cNGN…'
+                            : 'Signing in Freighter…'
                           : extensionWallet && gBalance > 0
                             ? `Bridge ₦${Math.min(1000, gBalance).toLocaleString('en-NG')} from Freighter → Passkey`
-                            : 'Connect funded Freighter to bridge'}
+                            : status.wallet.demoAsset
+                              ? 'Fund Passkey (₦2,500 Demo cNGN)'
+                              : 'Connect funded Freighter to bridge'}
                       </button>
                     )}
                   </div>
@@ -362,6 +368,24 @@ export function Header({
                             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
                           {addingTrustline ? 'Adding Trustline…' : 'Add Official cNGN Trustline'}
+                        </button>
+                      )}
+
+                      {onGetTestnetEurc && status.wallet.eurcIssuerPublic && (
+                        <button
+                          type="button"
+                          onClick={onGetTestnetEurc}
+                          disabled={gettingEurc}
+                          className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--emerald)] hover:text-[var(--emerald)] disabled:opacity-50"
+                        >
+                          {gettingEurc ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {gettingEurc
+                            ? 'Funding Testnet EURC…'
+                            : `Get €50 Testnet EURC (€${extensionWallet.eurcBalance})`}
                         </button>
                       )}
 
