@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { SystemStatus } from '../lib/api';
+import { Meter402Brand } from './BrandLogo';
 
 import type { ExtensionWalletState } from '../lib/stellarWallet';
 
@@ -127,18 +128,10 @@ export function Header({
         <button
           type="button"
           onClick={onGoHome}
-          className="flex shrink-0 items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
+          className="flex shrink-0 items-center rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--emerald)] focus-visible:ring-offset-2"
           title="Back to Meter402 overview"
         >
-          <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--emerald)] text-white shadow-sm"
-            aria-hidden="true"
-          >
-            <Zap className="h-4.5 w-4.5 fill-current" />
-          </div>
-          <span className="font-display text-2xl leading-none tracking-tight text-[var(--ink)]">
-            Meter402
-          </span>
+          <Meter402Brand />
         </button>
 
         {/* Center Desktop Navigation Tabs */}

@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { SystemStatus } from '../lib/api';
+import { Meter402Brand } from './BrandLogo';
 
 interface LandingPageProps {
   status: SystemStatus | null;
@@ -49,17 +50,7 @@ export function LandingPage({ status, onOpenApp }: LandingPageProps) {
       {/* Landing Top Nav */}
       <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--emerald)] text-white shadow-sm"
-              aria-hidden="true"
-            >
-              <Zap className="h-4.5 w-4.5 fill-current" />
-            </div>
-            <span className="font-display text-2xl leading-none tracking-tight text-[var(--ink)]">
-              Meter402
-            </span>
-          </div>
+          <Meter402Brand />
 
           <nav
             aria-label="Landing navigation"
