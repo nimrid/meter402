@@ -30,6 +30,7 @@ export interface PolicyAuditEntry {
 export interface AgentDelegationState {
   smartAccountId: string;
   contextRuleId: number;
+  escrowContextRuleId?: number;
   onChainLimitCngn: number;
   policyContractId: string;
   agentPublicKey: string;

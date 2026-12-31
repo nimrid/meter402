@@ -529,8 +529,10 @@ export function AgentControlPanel({
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--emerald-border)] bg-[var(--emerald-soft)] px-2.5 py-2 text-[11px] text-[var(--emerald)]">
                   <span className="flex items-center gap-1.5 font-medium">
                     <Fingerprint className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    Rule #{policy.delegation.contextRuleId} · ₦
-                    {policy.delegation.onChainLimitCngn.toLocaleString()}/24h
+                    {policy.delegation.escrowContextRuleId !== undefined
+                      ? `Escrow + Cap (#${policy.delegation.escrowContextRuleId}/#${policy.delegation.contextRuleId})`
+                      : `Rule #${policy.delegation.contextRuleId}`}{' '}
+                    · ₦{policy.delegation.onChainLimitCngn.toLocaleString()}/24h
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono-tech text-[10px]">

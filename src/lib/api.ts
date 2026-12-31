@@ -197,6 +197,7 @@ export interface PolicyAuditEntry {
 export interface AgentDelegationState {
   smartAccountId: string;
   contextRuleId: number;
+  escrowContextRuleId?: number;
   onChainLimitCngn: number;
   policyContractId: string;
   agentPublicKey: string;
@@ -245,6 +246,7 @@ export async function testAgentVendApi(payload: {
 export async function registerAgentDelegationApi(payload: {
   smartAccountId: string;
   contextRuleId: number;
+  escrowContextRuleId?: number;
   onChainLimitCngn: number;
   txHash?: string;
 }): Promise<AgentPolicySnapshot> {

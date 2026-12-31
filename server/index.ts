@@ -302,6 +302,7 @@ app.post('/api/agent/test-vend', async (req, res) => {
 const delegationSchema = z.object({
   smartAccountId: z.string().startsWith('C').length(56),
   contextRuleId: z.coerce.number().int().min(0),
+  escrowContextRuleId: z.coerce.number().int().min(0).optional(),
   onChainLimitCngn: z.coerce.number().positive(),
   txHash: z.string().optional(),
 });
@@ -316,6 +317,7 @@ app.post('/api/agent/delegate', async (req, res) => {
   const policy = setAgentDelegation({
     smartAccountId: parsed.data.smartAccountId,
     contextRuleId: parsed.data.contextRuleId,
+    escrowContextRuleId: parsed.data.escrowContextRuleId,
     onChainLimitCngn: parsed.data.onChainLimitCngn,
     policyContractId: 'CC3CEYQAP6NPNFIYSWL5MVZRCPJZGWX4XO7WDEJOUVGO2FZX5OONYPA5',
     agentPublicKey: state.agentPublic ?? '',

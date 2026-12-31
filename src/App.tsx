@@ -458,10 +458,12 @@ export default function App() {
       const res = await delegateAgentOnPasskeyWallet({
         wallet: status.wallet,
         limitCngn,
+        escrowContractId: status.escrow?.contractId,
       });
       const updated = await registerAgentDelegationApi({
         smartAccountId: passkeyAccount.contractId,
         contextRuleId: res.contextRuleId,
+        escrowContextRuleId: res.escrowContextRuleId,
         onChainLimitCngn: limitCngn,
         txHash: res.txHash,
       });

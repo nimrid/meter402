@@ -124,16 +124,17 @@ export async function disconnectPasskeyWallet(wallet: WalletSnapshot): Promise<v
 }
 
 /**
- * Installs a Protocol 27 Context Rule on the user's Passkey Smart Account (C...)
- * granting Meter402's dedicated Ed25519 Agent key permission to call ONLY the cNGN SAC,
- * bounded on-chain by OpenZeppelin's SpendingLimitPolicy contract.
- * Approved once by the user via Touch ID / Face ID.
+ * Installs Protocol 27 Context Rules on the user's Passkey Smart Account (C...)
+ * granting Meter402's dedicated Ed25519 Agent key permission to lock funds in MeterEscrow
+ * with the nested cNGN SAC transfer bounded on-chain by OpenZeppelin's SpendingLimitPolicy.
+ * Approved by the user via Touch ID / Face ID.
  */
 export async function delegateAgentOnPasskeyWallet(params: {
   wallet: WalletSnapshot;
   limitCngn: number;
-}): Promise<{ contextRuleId: number; txHash?: string }> {
-  const { wallet, limitCngn } = params;
+  escrowContractId?: string;
+}): Promise<{ contextRuleId: number; escrowContextRuleId?: number; txHash?: string }> {
+  const { wallet, limitCngn, escrowContractId } = params;
   const pk = wallet.passkeyConfig;
   if (!pk?.ed25519VerifierAddress || !pk.spendingLimitPolicyAddress || !pk.agentPublicKey) {
     throw new Error('Missing on-chain delegation configuration from /api/status');
@@ -159,21 +160,59 @@ export async function delegateAgentOnPasskeyWallet(params: {
     [pk.spendingLimitPolicyAddress, installParamScVal],
   ]);
 
+  // Rule 1: CallContract(cNGN_SAC) bounded on-chain by OpenZeppelin SpendingLimitPolicy
   const tx = await kit.rules.add(contextType, 'Meter402 Agent', [agentSigner], policies);
   const result = await kit.signAndSubmitAdmin(tx);
   if (!result.success) {
     throw new Error(result.error?.message || 'On-chain delegation transaction failed');
   }
 
-  // Read the newly created rule ID from the contract
-  const rules = await kit.rules.list();
+  // Read the newly created cNGN SpendingLimitPolicy rule ID
+  let rules = await kit.rules.list();
   const latestAgentRule = [...rules]
     .reverse()
     .find((r) => r.name === 'Meter402 Agent');
   const contextRuleId = latestAgentRule ? Number(latestAgentRule.id) : Math.max(1, (await kit.rules.count()) - 1);
 
+  // Rule 2: CallContract(MeterEscrow) so delegated agent payments lock in MeterEscrow
+  // while the nested cNGN_SAC.transfer sub-invocation is enforced by Rule 1's SpendingLimitPolicy.
+  let escrowContextRuleId: number | undefined;
+  if (escrowContractId) {
+    const existingEscrowRule = [...rules]
+      .reverse()
+      .find(
+        (r) =>
+          r.name === 'Meter402 Escrow' &&
+          r.context_type?.tag === 'CallContract' &&
+          Array.isArray(r.context_type.values) &&
+          r.context_type.values[0] === escrowContractId,
+      );
+    if (existingEscrowRule) {
+      escrowContextRuleId = Number(existingEscrowRule.id);
+    } else {
+      const escrowTx = await kit.rules.add(
+        createCallContractContext(escrowContractId),
+        'Meter402 Escrow',
+        [agentSigner],
+        new Map(),
+      );
+      const escrowRes = await kit.signAndSubmitAdmin(escrowTx);
+      if (!escrowRes.success) {
+        throw new Error(escrowRes.error?.message || 'On-chain MeterEscrow rule approval failed');
+      }
+      rules = await kit.rules.list();
+      const latestEscrowRule = [...rules]
+        .reverse()
+        .find((r) => r.name === 'Meter402 Escrow');
+      escrowContextRuleId = latestEscrowRule
+        ? Number(latestEscrowRule.id)
+        : Math.max(1, (await kit.rules.count()) - 1);
+    }
+  }
+
   return {
     contextRuleId,
+    escrowContextRuleId,
     txHash: result.hash,
   };
 }

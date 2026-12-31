@@ -131,17 +131,30 @@ export async function executeAgentX402Purchase(params: {
       );
     }
 
+    const useEscrow = Boolean(req.escrowContractId && delegation.escrowContextRuleId !== undefined);
+    const targetContract = new Contract(useEscrow ? req.escrowContractId! : contractId);
+
     const simTx = new TransactionBuilder(facilitatorAccount, {
       fee: '100',
       networkPassphrase: config.stellar.passphrase,
     })
       .addOperation(
-        sac.call(
-          'transfer',
-          new Address(delegation.smartAccountId).toScVal(),
-          new Address(req.payTo).toScVal(),
-          nativeToScVal(BigInt(stroops), { type: 'i128' }),
-        ),
+        useEscrow
+          ? targetContract.call(
+              'lock',
+              nativeToScVal(req.receiptRef, { type: 'string' }),
+              new Address(delegation.smartAccountId).toScVal(),
+              new Address(req.payTo).toScVal(),
+              new Address(contractId).toScVal(),
+              nativeToScVal(BigInt(stroops), { type: 'i128' }),
+              nativeToScVal(req.escrowTtlLedgers ?? 60, { type: 'u32' }),
+            )
+          : sac.call(
+              'transfer',
+              new Address(delegation.smartAccountId).toScVal(),
+              new Address(req.payTo).toScVal(),
+              nativeToScVal(BigInt(stroops), { type: 'i128' }),
+            ),
       )
       .setTimeout(60)
       .build();
@@ -152,13 +165,19 @@ export async function executeAgentX402Purchase(params: {
     }
 
     const agentSigner = Ed25519Signer.fromSecret(state.agentSecret, ED25519_VERIFIER_TESTNET);
+    // OpenZeppelin v0.8.0 __check_auth matches contextRuleIds 1:1 with the auth tree:
+    // [escrowContextRuleId (MeterEscrow.lock), contextRuleId (nested cNGN_SAC.transfer + SpendingLimitPolicy)]
+    const contextRuleIds = useEscrow
+      ? [delegation.escrowContextRuleId!, delegation.contextRuleId]
+      : [delegation.contextRuleId];
+
     signedAuthXdr = await signAuthEntryWithSigners(
       sim.result!.auth![0].toXDR('base64'),
       [agentSigner],
       {
         networkPassphrase: config.stellar.passphrase,
         authDigestScheme: 'preimage-v1',
-        contextRuleIds: [delegation.contextRuleId],
+        contextRuleIds,
         expiration: req.validUntilLedger,
       },
     );
